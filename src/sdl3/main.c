@@ -48,6 +48,8 @@ typedef struct {
     bool             vsync;
     bool             running;
     uint32_t         pixels[W * H];  // last composited frame (XRGB8888)
+    int              viewX, viewY;   // game picture in output pixels (integers only)
+    int              viewScale;
 } App;
 
 static App app;
@@ -161,7 +163,9 @@ static void updateInput (void) {
 
     float wx, wy, rx, ry;
     SDL_MouseButtonFlags mb = SDL_GetMouseState(&wx, &wy);
-    SDL_RenderCoordinatesFromWindow(app.renderer, wx, wy, &rx, &ry);   // logical 160x160 space
+    SDL_RenderCoordinatesFromWindow(app.renderer, wx, wy, &rx, &ry);   // output pixels
+    rx = (rx - (float)app.viewX) / (float)app.viewScale;                // -> 160x160 space
+    ry = (ry - (float)app.viewY) / (float)app.viewScale;
     uint8_t buttons = 0;
     if (mb & SDL_BUTTON_LMASK) buttons |= W4_MOUSE_LEFT;
     if (mb & SDL_BUTTON_RMASK) buttons |= W4_MOUSE_RIGHT;
@@ -257,6 +261,18 @@ static void handleKey (const SDL_KeyboardEvent* e) {
 // Main loop
 // ---------------------------------------------------------------------------
 
+// Integer layout in output (device) pixels: largest whole scale that fits,
+// centred with whole-pixel offsets. SDL's logical presentation can centre at a
+// half pixel, which rasterizes the picture's top/left edge as a partial row/column.
+static void layout (void) {
+    int w = W, h = H;
+    SDL_GetCurrentRenderOutputSize(app.renderer, &w, &h);
+    int s = (w < h ? w : h) / W;
+    app.viewScale = s < 1 ? 1 : s;
+    app.viewX = (w - W * app.viewScale) / 2;
+    app.viewY = (h - H * app.viewScale) / 2;
+}
+
 static void present (void) {
     void* dst;
     int pitch;
@@ -268,7 +284,9 @@ static void present (void) {
     }
     SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, 255);
     SDL_RenderClear(app.renderer);
-    SDL_RenderTexture(app.renderer, app.texture, NULL, NULL);
+    layout();
+    SDL_FRect view = { (float)app.viewX, (float)app.viewY, (float)(W * app.viewScale), (float)(H * app.viewScale) };
+    SDL_RenderTexture(app.renderer, app.texture, NULL, &view);
     SDL_RenderPresent(app.renderer);
 }
 
@@ -339,7 +357,7 @@ int main (int argc, char** argv) {
         return 1;
     }
     SDL_SetWindowMinimumSize(app.window, W, H);
-    SDL_SetRenderLogicalPresentation(app.renderer, W, H, SDL_LOGICAL_PRESENTATION_INTEGER_SCALE);
+    layout();
     app.texture = SDL_CreateTexture(app.renderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
     SDL_SetTextureScaleMode(app.texture, SDL_SCALEMODE_NEAREST);
 
