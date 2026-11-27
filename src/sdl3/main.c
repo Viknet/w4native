@@ -7,7 +7,7 @@
 //
 // Keys: P1 arrows + X/V/K/Space (X) + Z/C/Y/W/J (Z); P2 ESDF + LShift/Tab (X) + A/Q (Z)
 //       F11 / Alt+Enter fullscreen, 2 save state, 4 load state, R reboot,
-//       F9 screenshot, Esc leave fullscreen.
+//       F9 screenshot, F8 dump the rendered frame + scaling info, Esc leave fullscreen.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -50,6 +50,7 @@ typedef struct {
     uint32_t         pixels[W * H];  // last composited frame (XRGB8888)
     int              viewX, viewY;   // game picture in output pixels (integers only)
     int              viewScale;
+    bool             dumpNext;       // F8: read back the next rendered frame
 } App;
 
 static App app;
@@ -249,6 +250,9 @@ static void handleKey (const SDL_KeyboardEvent* e) {
             SDL_UnlockAudioStream(app.audio);
             SDL_Log("rebooted");
             break;
+        case SDL_SCANCODE_F8:
+            app.dumpNext = true;     // handled in present(), before SDL_RenderPresent
+            break;
         case SDL_SCANCODE_F9:
             screenshot();
             break;
@@ -273,6 +277,31 @@ static void layout (void) {
     app.viewY = (h - H * app.viewScale) / 2;
 }
 
+// F8 diagnostic: exactly what we rendered (before the compositor sees it),
+// plus every size/scale involved in getting it onto the screen.
+static void dumpRendered (void) {
+    int ww, wh, pw, ph, ow, oh;
+    SDL_GetWindowSize(app.window, &ww, &wh);
+    SDL_GetWindowSizeInPixels(app.window, &pw, &ph);
+    SDL_GetCurrentRenderOutputSize(app.renderer, &ow, &oh);
+    SDL_Log("F8: window %dx%d points, %dx%d pixels, render output %dx%d, pixel density %.3f, display scale %.3f",
+        ww, wh, pw, ph, ow, oh, SDL_GetWindowPixelDensity(app.window), SDL_GetWindowDisplayScale(app.window));
+    SDL_Log("F8: view x=%d y=%d scale=%d (%dx%d), video driver %s, renderer %s", app.viewX, app.viewY,
+        app.viewScale, W * app.viewScale, H * app.viewScale, SDL_GetCurrentVideoDriver(), SDL_GetRendererName(app.renderer));
+    SDL_Surface* s = SDL_RenderReadPixels(app.renderer, NULL);
+    if (!s) {
+        SDL_Log("F8: read back failed: %s", SDL_GetError());
+        return;
+    }
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    bool ok = SDL_SavePNG(s, "w4-render.png");
+#else
+    bool ok = SDL_SaveBMP(s, "w4-render.bmp");
+#endif
+    SDL_Log(ok ? "F8: rendered frame saved to w4-render.png (%dx%d)" : "F8: save failed (%dx%d)", s->w, s->h);
+    SDL_DestroySurface(s);
+}
+
 static void present (void) {
     void* dst;
     int pitch;
@@ -287,6 +316,10 @@ static void present (void) {
     layout();
     SDL_FRect view = { (float)app.viewX, (float)app.viewY, (float)(W * app.viewScale), (float)(H * app.viewScale) };
     SDL_RenderTexture(app.renderer, app.texture, NULL, &view);
+    if (app.dumpNext) {
+        app.dumpNext = false;
+        dumpRendered();
+    }
     SDL_RenderPresent(app.renderer);
 }
 

@@ -56,6 +56,7 @@ With no argument, `w4native` boots a cart bundled into its own executable, in th
 | 2 / 4 | save / load state |
 | R | reboot cart |
 | F9 | screenshot (PNG) |
+| F8 | diagnostic: save the rendered frame (`w4-render.png`) and log window, pixel and scale sizes |
 
 ## Tests
 
