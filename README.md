@@ -43,7 +43,14 @@ For the static build: `git submodule update --init --depth 1 third_party/SDL` (p
 ```
 build/w4native cart.wasm [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]
 build/w4native -              # cart from stdin
+build/w4native cart.wasm --palettes ~/Projects/palettes [--palette 2bit-demichrome]
 ```
+
+Display palettes:
+- `--palettes DIR`, or the `W4N_PALETTES` environment variable, loads every `*.hex` file in `DIR`. These are Lospec-style files with exactly 4 `RRGGBB` lines, in file order (line 1 = WASM-4 colour 1). They're sorted by name.
+- `]` and `[` cycle through them, with the cart's own palette as one stop in the cycle. `\` reverses the colour order (useful when a file runs dark→light), and `0` returns to the cart palette.
+- The palette's name and colour swatches show for 2 s at the top of the picture.
+- The override only changes the display: cart memory, savestates and the golden hashes are unaffected.
 
 With no argument, `w4native` boots a cart bundled into its own executable, in the upstream `w4 bundle` format: the cart, a `"CART"` magic, a 128-byte title and the cart length. Bundled carts save to the per-user data directory; other carts save to `<cart>.disk`.
 
@@ -56,7 +63,9 @@ With no argument, `w4native` boots a cart bundled into its own executable, in th
 | 2 / 4 | save / load state |
 | R | reboot cart |
 | F9 | screenshot (PNG) |
-| F8 | diagnostic: save the rendered frame (`w4-render.png`) and log window, pixel and scale sizes |
+| ] / [ | next / previous display palette |
+| \ | reverse the palette's colour order |
+| 0 | back to the cart's own palette |
 
 ## Tests
 

@@ -1,13 +1,16 @@
 // w4native - SDL3 frontend for WASM-4 carts (Linux, macOS).
 //
 //   w4native [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]
+//            [--palettes DIR] [--palette NAME]
 //
 // Without a cart argument it boots a cart bundled into the executable
 // (upstream `w4 bundle` footer).
 //
 // Keys: P1 arrows + X/V/K/Space (X) + Z/C/Y/W/J (Z); P2 ESDF + LShift/Tab (X) + A/Q (Z)
 //       F11 / Alt+Enter fullscreen, 2 save state, 4 load state, R reboot,
-//       F9 screenshot, F8 dump the rendered frame + scaling info, Esc leave fullscreen.
+//       F9 screenshot, Esc leave fullscreen.
+//       ] / [ next / previous palette from --palettes DIR (or $W4N_PALETTES),
+//       \ reverse colour order, 0 back to the cart's own palette.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -21,6 +24,7 @@
 #include "window.h"
 
 #include "../common/cart.h"
+#include "../common/palette.h"
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -33,6 +37,12 @@
 #define FRAME_NS (SDL_NS_PER_SECOND / 60)
 #define MAX_PADS 4
 #define STICK_DEADZONE 16384
+#define OVERLAY_NS (2 * SDL_NS_PER_SECOND)
+
+typedef struct {
+    char     name[64];
+    uint32_t colours[4];             // file order: colours[0] = WASM-4 colour 1
+} Palette;
 
 typedef struct {
     SDL_Window*      window;
@@ -50,7 +60,11 @@ typedef struct {
     uint32_t         pixels[W * H];  // last composited frame (XRGB8888)
     int              viewX, viewY;   // game picture in output pixels (integers only)
     int              viewScale;
-    bool             dumpNext;       // F8: read back the next rendered frame
+    Palette*         palettes;       // display overrides, sorted by name
+    int              paletteCount;
+    int              paletteIndex;   // -1: the cart's own palette
+    bool             paletteReversed;
+    Uint64           overlayUntil;   // show the palette name until this time
 } App;
 
 static App app;
@@ -60,7 +74,13 @@ static App app;
 // ---------------------------------------------------------------------------
 
 // Called by w4_runtimeUpdate() once per frame (upstream window.h contract).
-void w4_windowComposite (const uint32_t* palette, const uint8_t* framebuffer) {
+void w4_windowComposite (const uint32_t* cartPalette, const uint8_t* framebuffer) {
+    // Display-only override: cart memory (and so emulation) is untouched.
+    const uint32_t* src = app.paletteIndex >= 0 ? app.palettes[app.paletteIndex].colours : cartPalette;
+    uint32_t palette[4];
+    for (int i = 0; i < 4; i++) {
+        palette[i] = src[app.paletteReversed ? 3 - i : i];
+    }
     uint32_t* out = app.pixels;
     for (int n = 0; n < W * H / 4; ++n) {
         uint8_t q = framebuffer[n];
@@ -250,8 +270,22 @@ static void handleKey (const SDL_KeyboardEvent* e) {
             SDL_UnlockAudioStream(app.audio);
             SDL_Log("rebooted");
             break;
-        case SDL_SCANCODE_F8:
-            app.dumpNext = true;     // handled in present(), before SDL_RenderPresent
+        case SDL_SCANCODE_RIGHTBRACKET:
+            // cycle: cart palette -> 0 .. count-1 -> cart palette
+            app.paletteIndex = app.paletteIndex + 1 >= app.paletteCount ? -1 : app.paletteIndex + 1;
+            app.overlayUntil = SDL_GetTicksNS() + OVERLAY_NS;
+            break;
+        case SDL_SCANCODE_LEFTBRACKET:
+            app.paletteIndex = app.paletteIndex < 0 ? app.paletteCount - 1 : app.paletteIndex - 1;
+            app.overlayUntil = SDL_GetTicksNS() + OVERLAY_NS;
+            break;
+        case SDL_SCANCODE_BACKSLASH:
+            app.paletteReversed = !app.paletteReversed;
+            app.overlayUntil = SDL_GetTicksNS() + OVERLAY_NS;
+            break;
+        case SDL_SCANCODE_0:
+            app.paletteIndex = -1;
+            app.overlayUntil = SDL_GetTicksNS() + OVERLAY_NS;
             break;
         case SDL_SCANCODE_F9:
             screenshot();
@@ -277,29 +311,87 @@ static void layout (void) {
     app.viewY = (h - H * app.viewScale) / 2;
 }
 
-// F8 diagnostic: exactly what we rendered (before the compositor sees it),
-// plus every size/scale involved in getting it onto the screen.
-static void dumpRendered (void) {
-    int ww, wh, pw, ph, ow, oh;
-    SDL_GetWindowSize(app.window, &ww, &wh);
-    SDL_GetWindowSizeInPixels(app.window, &pw, &ph);
-    SDL_GetCurrentRenderOutputSize(app.renderer, &ow, &oh);
-    SDL_Log("F8: window %dx%d points, %dx%d pixels, render output %dx%d, pixel density %.3f, display scale %.3f",
-        ww, wh, pw, ph, ow, oh, SDL_GetWindowPixelDensity(app.window), SDL_GetWindowDisplayScale(app.window));
-    SDL_Log("F8: view x=%d y=%d scale=%d (%dx%d), video driver %s, renderer %s", app.viewX, app.viewY,
-        app.viewScale, W * app.viewScale, H * app.viewScale, SDL_GetCurrentVideoDriver(), SDL_GetRendererName(app.renderer));
-    SDL_Surface* s = SDL_RenderReadPixels(app.renderer, NULL);
-    if (!s) {
-        SDL_Log("F8: read back failed: %s", SDL_GetError());
+static int SDLCALL comparePalettes (const void* a, const void* b) {
+    return SDL_strcasecmp(((const Palette*)a)->name, ((const Palette*)b)->name);
+}
+
+// Load every *.hex palette (exactly 4 colours) from dir, sorted by name.
+static void loadPalettes (const char* dir) {
+    int n = 0;
+    char** names = SDL_GlobDirectory(dir, "*.hex", SDL_GLOB_CASEINSENSITIVE, &n);
+    if (!names) {
+        SDL_Log("palettes: cannot read %s: %s", dir, SDL_GetError());
         return;
     }
-#if SDL_VERSION_ATLEAST(3, 4, 0)
-    bool ok = SDL_SavePNG(s, "w4-render.png");
-#else
-    bool ok = SDL_SaveBMP(s, "w4-render.bmp");
-#endif
-    SDL_Log(ok ? "F8: rendered frame saved to w4-render.png (%dx%d)" : "F8: save failed (%dx%d)", s->w, s->h);
-    SDL_DestroySurface(s);
+    app.palettes = SDL_calloc((size_t)(n > 0 ? n : 1), sizeof(Palette));
+    int skipped = 0;
+    for (int i = 0; i < n && app.palettes; i++) {
+        char path[4096];
+        size_t size = 0;
+        SDL_snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+        char* text = SDL_LoadFile(path, &size);
+        Palette* p = &app.palettes[app.paletteCount];
+        if (text && w4n_paletteParse(text, size, p->colours) == 0) {
+            SDL_strlcpy(p->name, names[i], sizeof(p->name));
+            char* ext = SDL_strrchr(p->name, '.');
+            if (ext) *ext = 0;
+            app.paletteCount++;
+        } else {
+            skipped++;
+        }
+        SDL_free(text);
+    }
+    SDL_free(names);
+    if (app.paletteCount > 1) {
+        SDL_qsort(app.palettes, (size_t)app.paletteCount, sizeof(Palette), comparePalettes);
+    }
+    SDL_Log("palettes: %d loaded from %s%s", app.paletteCount, dir, skipped ? " (some skipped: need exactly 4 colours)" : "");
+}
+
+// Palette name + 4 swatches across the top of the picture, fading out.
+static void drawOverlay (void) {
+    Uint64 now = SDL_GetTicksNS();
+    if (now >= app.overlayUntil) return;
+    Uint64 left = app.overlayUntil - now;
+    float alpha = left < SDL_NS_PER_SECOND / 2 ? (float)left / (float)(SDL_NS_PER_SECOND / 2) : 1.0f;
+
+    char text[128];
+    if (app.paletteIndex < 0) {
+        SDL_snprintf(text, sizeof(text), "cart palette%s", app.paletteReversed ? " (reversed)" : "");
+    } else {
+        SDL_snprintf(text, sizeof(text), "%d/%d %s%s", app.paletteIndex + 1, app.paletteCount,
+            app.palettes[app.paletteIndex].name, app.paletteReversed ? " (reversed)" : "");
+    }
+
+    // The debug font is 8x8 px; scale it with the picture (2x at 4x zoom).
+    int t = app.viewScale / 2 < 1 ? 1 : app.viewScale / 2;
+    float x = (float)app.viewX / (float)t, y = (float)app.viewY / (float)t;
+    float textW = (float)(SDL_strlen(text) * SDL_DEBUG_TEXT_FONT_CHARACTER_SIZE);
+    float barW = (float)(W * app.viewScale) / (float)t;
+    SDL_SetRenderScale(app.renderer, (float)t, (float)t);
+    SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_BLEND);
+
+    SDL_SetRenderDrawColor(app.renderer, 0, 0, 0, (Uint8)(190 * alpha));
+    SDL_FRect bar = { x, y, barW, 14 };
+    SDL_RenderFillRect(app.renderer, &bar);
+
+    SDL_SetRenderDrawColor(app.renderer, 255, 255, 255, (Uint8)(255 * alpha));
+    SDL_RenderDebugText(app.renderer, x + 3, y + 3, text);
+
+    // Swatches in the order the cart sees them (colour 1..4), right of the text.
+    if (app.paletteIndex >= 0) {
+        const uint32_t* c = app.palettes[app.paletteIndex].colours;
+        float sx = x + 3 + textW + 6;
+        for (int i = 0; i < 4 && sx + 8 <= x + barW; i++, sx += 10) {
+            uint32_t v = c[app.paletteReversed ? 3 - i : i];
+            SDL_SetRenderDrawColor(app.renderer, (Uint8)(v >> 16), (Uint8)(v >> 8), (Uint8)v, (Uint8)(255 * alpha));
+            SDL_FRect sw = { sx, y + 3, 8, 8 };
+            SDL_RenderFillRect(app.renderer, &sw);
+        }
+    }
+
+    SDL_SetRenderDrawBlendMode(app.renderer, SDL_BLENDMODE_NONE);
+    SDL_SetRenderScale(app.renderer, 1.0f, 1.0f);
 }
 
 static void present (void) {
@@ -316,10 +408,7 @@ static void present (void) {
     layout();
     SDL_FRect view = { (float)app.viewX, (float)app.viewY, (float)(W * app.viewScale), (float)(H * app.viewScale) };
     SDL_RenderTexture(app.renderer, app.texture, NULL, &view);
-    if (app.dumpNext) {
-        app.dumpNext = false;
-        dumpRendered();
-    }
+    drawOverlay();
     SDL_RenderPresent(app.renderer);
 }
 
@@ -340,14 +429,18 @@ int main (int argc, char** argv) {
     const char* vsyncOpt = "auto";
     int scale = 3;
     bool fullscreen = false, mute = false;
+    const char* paletteDir = SDL_getenv("W4N_PALETTES");
+    const char* paletteName = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--fullscreen")) fullscreen = true;
         else if (!strcmp(argv[i], "--vsync") && i + 1 < argc) vsyncOpt = argv[++i];
         else if (!strcmp(argv[i], "--mute")) mute = true;
+        else if (!strcmp(argv[i], "--palettes") && i + 1 < argc) paletteDir = argv[++i];
+        else if (!strcmp(argv[i], "--palette") && i + 1 < argc) paletteName = argv[++i];
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
-            printf("usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]\n", argv[0]);
+            printf("usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute] [--palettes DIR] [--palette NAME]\n", argv[0]);
             return 0;
         } else if (argv[i][0] == '-' && argv[i][1] != 0) {
             fprintf(stderr, "unknown option %s\n", argv[i]);
@@ -357,7 +450,7 @@ int main (int argc, char** argv) {
     if (scale < 1) scale = 1;
 
     if (w4n_cartLoad(&app.cart, cartPath, selfPath(argv[0])) != 0) {
-        fprintf(stderr, "usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]\n", argv[0]);
+        fprintf(stderr, "usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute] [--palettes DIR] [--palette NAME]\n", argv[0]);
         return 1;
     }
     if (cartPath == NULL) {
@@ -402,6 +495,18 @@ int main (int argc, char** argv) {
         app.audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audioCallback, NULL);
         if (app.audio) SDL_ResumeAudioStreamDevice(app.audio);
         else SDL_Log("no audio: %s", SDL_GetError());
+    }
+
+    app.paletteIndex = -1;
+    if (paletteDir) {
+        loadPalettes(paletteDir);
+    }
+    if (paletteName) {
+        for (int i = 0; i < app.paletteCount; i++) {
+            if (SDL_strcasecmp(app.palettes[i].name, paletteName) == 0) app.paletteIndex = i;
+        }
+        if (app.paletteIndex < 0) SDL_Log("palette '%s' not found", paletteName);
+        else app.overlayUntil = SDL_GetTicksNS() + OVERLAY_NS;
     }
 
     w4_apuInit();
@@ -464,5 +569,6 @@ int main (int argc, char** argv) {
     SDL_Quit();
     w4n_cartFree(&app.cart);
     free(app.savestate);
+    SDL_free(app.palettes);
     return 0;
 }
