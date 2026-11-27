@@ -39,6 +39,7 @@ add_library(w4core STATIC
     ${W4_NATIVE}/src/backend/wasm_wasm3.c
     ${WASM3_SOURCES}
     src/common/cart.c)
+set_source_files_properties(src/common/cart.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 target_include_directories(w4core PUBLIC
     ${W4_NATIVE}/src
     ${W4_NATIVE}/vendor/wasm3/source
@@ -53,8 +54,9 @@ set_source_files_properties(${WASM3_SOURCES}
     ${W4_NATIVE}/src/util.c ${W4_NATIVE}/src/backend/wasm_wasm3.c
     PROPERTIES COMPILE_OPTIONS "-w")
 
+set(W4N_WARNINGS "")
 if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+    set(W4N_WARNINGS -Wall -Wextra -Wno-unused-parameter)   # our sources only
     if (CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
         add_compile_options(-ffunction-sections -fdata-sections)
         if (APPLE)
@@ -70,6 +72,7 @@ endif ()
 # ---------------------------------------------------------------------------
 add_executable(w4native-headless src/headless/main.c)
 target_link_libraries(w4native-headless PRIVATE w4core)
+target_compile_options(w4native-headless PRIVATE ${W4N_WARNINGS})
 
 # ---------------------------------------------------------------------------
 # SDL3 frontend
@@ -88,6 +91,15 @@ if (W4N_SDL3)
     endif ()
     add_executable(w4native src/sdl3/main.c)
     target_link_libraries(w4native PRIVATE w4core SDL3::SDL3)
+    target_compile_options(w4native PRIVATE ${W4N_WARNINGS})
+    if (APPLE)
+        # Universal binary: -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" (untested yet)
+        set_target_properties(w4native PROPERTIES
+            MACOSX_BUNDLE TRUE
+            MACOSX_BUNDLE_BUNDLE_NAME "w4native"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "org.wasm4.w4native"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1")
+    endif ()
 endif ()
 
 # ---------------------------------------------------------------------------

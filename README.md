@@ -23,6 +23,21 @@ ctest --test-dir build         # golden hash test (headless runner)
 - Use `-DW4N_SDL3=OFF` to build only the headless runner.
 - Rebuild the test carts from the upstream C examples with `scripts/build-carts.sh` (needs clang and wasm-ld).
 
+### Release / packaging
+
+```
+cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=MinSizeRel -DW4N_SYSTEM_SDL3=OFF   # static SDL3 (third_party/SDL)
+cmake --build build-rel -j --target w4native
+```
+
+| Platform | Result | Status |
+|---|---|---|
+| Linux x86-64 | 2.3 MB stripped static binary, needs only glibc/libm; SDL loads X11/Wayland/PipeWire/ALSA at runtime | built and tested |
+| Linux aarch64 | same build on an ARM64 host (or a cross toolchain) | not built yet |
+| macOS | `w4native.app`; universal binary with `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"` | not built yet (needs a Mac) |
+
+For the static build: `git submodule update --init --depth 1 third_party/SDL` (pinned to release-3.4.20).
+
 ## Run
 
 ```

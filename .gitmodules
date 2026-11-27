@@ -1,3 +1,7 @@
 [submodule "third_party/wasm4"]
 	path = third_party/wasm4
 	url = https://github.com/aduros/wasm4.git
+[submodule "third_party/SDL"]
+	path = third_party/SDL
+	url = https://github.com/libsdl-org/SDL
+	shallow = true
