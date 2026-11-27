@@ -1,0 +1,9 @@
+# multiplayer: all four pads
+10 pad1 R
+10 pad2 L
+10 pad3 U
+10 pad4 D
+100 pad1 -
+100 pad2 X
+100 pad3 -
+100 pad4 Z

@@ -1,0 +1,7 @@
+# platformer: run right, jump
+20  pad1 R
+80  pad1 RX
+90  pad1 R
+200 pad1 L
+260 pad1 LX
+270 pad1 -

@@ -1,0 +1,4 @@
+multiplayer 1500 W4HASH frames=1500 video=85cf43bb12b65b66 audio=a5b4bbfce08f7665 final=c98ea340646533e1
+platformer-test 1500 W4HASH frames=1500 video=3ac37ce6fde4afd5 audio=b456068d799c69a1 final=a757a17c4372795d
+sound-demo 1500 W4HASH frames=1500 video=3c0df614957db664 audio=05cf6e5634f5fe3d final=1b8c11c97e23f673
+watris 1500 W4HASH frames=1500 video=d4b47b1cb0d32244 audio=d7152349ecb41965 final=5a56ba29366cacca

@@ -1,0 +1,15 @@
+# watris: start, move, spin, drop repeatedly; loses eventually -> diskw best score
+10  pad1 X
+12  pad1 -
+40  pad1 L
+70  pad1 -
+80  pad1 Z
+82  pad1 -
+100 pad1 R
+115 pad1 -
+130 pad1 D
+200 pad1 -
+260 pad1 U
+262 pad1 -
+300 pad1 D
+1200 pad1 -

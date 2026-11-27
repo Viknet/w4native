@@ -1,0 +1,13 @@
+# sound-demo: walk the parameter list, tweak values, play tones (X)
+30  pad1 X
+32  pad1 -
+60  pad1 D
+62  pad1 -
+70  pad1 R
+110 pad1 -
+120 pad1 X
+122 pad1 -
+200 pad1 DD
+202 pad1 -
+210 pad1 X
+212 pad1 -
