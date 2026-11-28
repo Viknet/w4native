@@ -2,3 +2,4 @@ build/
 build-*/
 *.disk
 compile_commands.json
+.cache/

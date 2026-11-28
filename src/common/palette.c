@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 #include "palette.h"
 
 static int hexDigit (char c) {

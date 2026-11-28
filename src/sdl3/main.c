@@ -1,7 +1,8 @@
+// SPDX-License-Identifier: ISC
 // w4native - SDL3 frontend for WASM-4 carts (Linux, macOS).
 //
 //   w4native [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]
-//            [--palettes DIR] [--palette NAME]
+//            [--palettes DIR] [--palette NAME] [--version]
 //
 // Without a cart argument it boots a cart bundled into the executable
 // (upstream `w4 bundle` footer).
@@ -9,8 +10,14 @@
 // Keys: P1 arrows + X/V/K/Space (X) + Z/C/Y/W/J (Z); P2 ESDF + LShift/Tab (X) + A/Q (Z)
 //       F11 / Alt+Enter fullscreen, 2 save state, 4 load state, R reboot,
 //       F9 screenshot, Esc leave fullscreen.
-//       ] / [ next / previous palette from --palettes DIR (or $W4N_PALETTES),
-//       \ reverse colour order, 0 back to the cart's own palette.
+//       ] / [ next / previous display palette, \ reverse colour order,
+//       0 back to the cart's own palette.
+//
+// Palettes come from --palettes DIR, $W4N_PALETTES, or the "palettes" folder
+// installed next to the executable (or ../share/w4native/palettes).
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L   // readlink() under strict -std=c11
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -38,6 +45,20 @@
 #define MAX_PADS 4
 #define STICK_DEADZONE 16384
 #define OVERLAY_NS (2 * SDL_NS_PER_SECOND)
+
+#ifndef W4N_VERSION
+#define W4N_VERSION "dev"
+#endif
+
+#define USAGE "usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]\n" \
+              "       [--palettes DIR] [--palette NAME] [--version]\n"
+
+// Diagnostics only in debug builds; user-facing messages use SDL_Log.
+#ifdef NDEBUG
+#define DEBUG_LOG(...) ((void)0)
+#else
+#define DEBUG_LOG(...) SDL_Log(__VA_ARGS__)
+#endif
 
 typedef struct {
     char     name[64];
@@ -199,7 +220,7 @@ static void gamepadAdded (SDL_JoystickID id) {
         if (!app.pads[p]) {
             app.pads[p] = SDL_OpenGamepad(id);
             if (app.pads[p]) {
-                SDL_Log("gamepad %s -> player %d", SDL_GetGamepadName(app.pads[p]), p + 1);
+                DEBUG_LOG("gamepad %s -> player %d", SDL_GetGamepadName(app.pads[p]), p + 1);
             }
             return;
         }
@@ -316,11 +337,12 @@ static int SDLCALL comparePalettes (const void* a, const void* b) {
 }
 
 // Load every *.hex palette (exactly 4 colours) from dir, sorted by name.
-static void loadPalettes (const char* dir) {
+// quiet: the directory is a default location that may legitimately be absent.
+static void loadPalettes (const char* dir, bool quiet) {
     int n = 0;
     char** names = SDL_GlobDirectory(dir, "*.hex", SDL_GLOB_CASEINSENSITIVE, &n);
     if (!names) {
-        SDL_Log("palettes: cannot read %s: %s", dir, SDL_GetError());
+        if (!quiet) SDL_Log("palettes: cannot read %s: %s", dir, SDL_GetError());
         return;
     }
     app.palettes = SDL_calloc((size_t)(n > 0 ? n : 1), sizeof(Palette));
@@ -345,7 +367,21 @@ static void loadPalettes (const char* dir) {
     if (app.paletteCount > 1) {
         SDL_qsort(app.palettes, (size_t)app.paletteCount, sizeof(Palette), comparePalettes);
     }
-    SDL_Log("palettes: %d loaded from %s%s", app.paletteCount, dir, skipped ? " (some skipped: need exactly 4 colours)" : "");
+    if (skipped) SDL_Log("palettes: %d file(s) in %s skipped (need exactly 4 colours)", skipped, dir);
+    DEBUG_LOG("palettes: %d loaded from %s", app.paletteCount, dir);
+}
+
+// Default palette folders, relative to the executable: "palettes" next to it
+// (also Contents/Resources in a macOS bundle), then ../share/w4native/palettes.
+static void loadDefaultPalettes (void) {
+    const char* base = SDL_GetBasePath();
+    if (!base) return;
+    const char* rel[] = { "palettes", "../share/w4native/palettes" };
+    for (int i = 0; i < 2 && app.paletteCount == 0; i++) {
+        char dir[4096];
+        SDL_snprintf(dir, sizeof(dir), "%s%s", base, rel[i]);
+        loadPalettes(dir, true);
+    }
 }
 
 // Palette name + 4 swatches across the top of the picture, fading out.
@@ -440,7 +476,10 @@ int main (int argc, char** argv) {
         else if (!strcmp(argv[i], "--palettes") && i + 1 < argc) paletteDir = argv[++i];
         else if (!strcmp(argv[i], "--palette") && i + 1 < argc) paletteName = argv[++i];
         else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
-            printf("usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute] [--palettes DIR] [--palette NAME]\n", argv[0]);
+            printf(USAGE, argv[0]);
+            return 0;
+        } else if (!strcmp(argv[i], "--version")) {
+            printf("w4native %s\n", W4N_VERSION);
             return 0;
         } else if (argv[i][0] == '-' && argv[i][1] != 0) {
             fprintf(stderr, "unknown option %s\n", argv[i]);
@@ -450,12 +489,12 @@ int main (int argc, char** argv) {
     if (scale < 1) scale = 1;
 
     if (w4n_cartLoad(&app.cart, cartPath, selfPath(argv[0])) != 0) {
-        fprintf(stderr, "usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute] [--palettes DIR] [--palette NAME]\n", argv[0]);
+        fprintf(stderr, USAGE, argv[0]);
         return 1;
     }
     if (cartPath == NULL) {
         // Bundled cart: keep saves in the per-user data directory.
-        char* pref = SDL_GetPrefPath("wasm4", app.cart.title);
+        char* pref = SDL_GetPrefPath("w4native", app.cart.title);
         if (pref) {
             free(app.cart.diskPath);
             app.cart.diskPath = malloc(strlen(pref) + sizeof("cart.disk"));
@@ -471,7 +510,7 @@ int main (int argc, char** argv) {
     app.savedDisk = app.disk;
     app.savestate = malloc((size_t)w4_runtimeSerializeSize());
 
-    SDL_SetAppMetadata("w4native", "0.1", "org.wasm4.w4native");
+    SDL_SetAppMetadata("w4native", W4N_VERSION, "io.github.viknet.w4native");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
@@ -499,7 +538,9 @@ int main (int argc, char** argv) {
 
     app.paletteIndex = -1;
     if (paletteDir) {
-        loadPalettes(paletteDir);
+        loadPalettes(paletteDir, false);
+    } else {
+        loadDefaultPalettes();
     }
     if (paletteName) {
         for (int i = 0; i < app.paletteCount; i++) {
@@ -512,7 +553,7 @@ int main (int argc, char** argv) {
     w4_apuInit();
     boot();
 
-    SDL_Log("%s: renderer %s, vsync %s, audio %s", app.cart.title, SDL_GetRendererName(app.renderer),
+    DEBUG_LOG("%s: renderer %s, vsync %s, audio %s", app.cart.title, SDL_GetRendererName(app.renderer),
         app.vsync ? "on (display pacing)" : "off (timer pacing)", app.audio ? "on" : "off");
 
     app.running = true;

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: ISC
 # Build the C example carts of upstream WASM-4 into tests/carts/ with the
 # system clang (wasm32 target + wasm-ld). The examples need no libc.
 # --no-stack-first: newer wasm-ld puts the C stack at address 0 by default,

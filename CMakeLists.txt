@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(w4native C)
+project(w4native VERSION 0.1.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -90,16 +90,31 @@ if (W4N_SDL3)
         endforeach ()
         add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
     endif ()
+    file(GLOB W4N_PALETTES ${CMAKE_SOURCE_DIR}/palettes/*.hex)
     add_executable(w4native src/sdl3/main.c)
     target_link_libraries(w4native PRIVATE w4core SDL3::SDL3)
     target_compile_options(w4native PRIVATE ${W4N_WARNINGS})
+    target_compile_definitions(w4native PRIVATE W4N_VERSION="${PROJECT_VERSION}")
     if (APPLE)
-        # Universal binary: -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" (untested yet)
+        # Universal binary: -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+        # Palettes go to Contents/Resources/palettes (SDL_GetBasePath() there).
+        target_sources(w4native PRIVATE ${W4N_PALETTES})
+        set_source_files_properties(${W4N_PALETTES} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/palettes)
         set_target_properties(w4native PROPERTIES
             MACOSX_BUNDLE TRUE
             MACOSX_BUNDLE_BUNDLE_NAME "w4native"
-            MACOSX_BUNDLE_GUI_IDENTIFIER "org.wasm4.w4native"
-            MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1")
+            MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.viknet.w4native"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+        install(TARGETS w4native BUNDLE DESTINATION .)
+    else ()
+        # Palettes next to the binary in the build tree, so it runs in place.
+        add_custom_command(TARGET w4native POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/palettes $<TARGET_FILE_DIR:w4native>/palettes)
+        include(GNUInstallDirs)
+        install(TARGETS w4native RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+        install(FILES ${W4N_PALETTES} palettes/CREDITS.md DESTINATION ${CMAKE_INSTALL_DATADIR}/w4native/palettes)
+        install(FILES LICENSE THIRD_PARTY_NOTICES.md README.md DESTINATION ${CMAKE_INSTALL_DOCDIR})
     endif ()
 endif ()
 

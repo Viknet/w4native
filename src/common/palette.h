@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 // Display palette overrides (Lospec-style .hex files: one RRGGBB per line).
 // Pure C on a memory buffer, so every frontend (incl. UEFI) can reuse it.
 #pragma once

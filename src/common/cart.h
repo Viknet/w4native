@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 // Cart and disk loading shared by all hosted frontends (headless, SDL3).
 #pragma once
 

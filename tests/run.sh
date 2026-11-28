@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: ISC
 # Compare a runner's W4HASH lines against tests/golden/hashes.txt.
 #
 #   tests/run.sh <headless-runner>            check (exit 1 on any mismatch)

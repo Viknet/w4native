@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 // Deterministic headless runner: the correctness reference for every frontend.
 //
 //   w4native-headless cart.wasm [--frames N] [--input script.txt] [--dump out.ppm]

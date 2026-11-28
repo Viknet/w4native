@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: ISC
 #include "cart.h"
 
 #include <stdio.h>
