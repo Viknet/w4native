@@ -83,7 +83,7 @@ jobs:
           lipo -info "$B"
           otool -L "$B"
           # Only libSystem, the Objective-C runtime and system frameworks.
-          if otool -L "$B" | tail -n +2 | grep -vE '^\s*(/usr/lib/libSystem\.|/usr/lib/libobjc\.|/System/Library/Frameworks/)'; then
+          if otool -L "$B" | grep -v ':$' | grep -vE '^\s*(/usr/lib/libSystem\.|/usr/lib/libobjc\.|/System/Library/Frameworks/)'; then
             echo "::error::unexpected library"; exit 1
           fi
 
