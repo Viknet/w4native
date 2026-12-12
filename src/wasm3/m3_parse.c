@@ -763,6 +763,12 @@ M3Result  ParseModuleSection  (M3Module * o_module, u8 i_sectionType, bytes_t i_
 
 M3Result  m3_ParseModule  (IM3Environment i_environment, IM3Module * o_module, cbytes_t i_bytes, u32 i_numBytes)
 {
+    // w4native: reject malformed and invalid modules up front (m3_validate.c)
+    {
+        M3Result invalid = m3_ValidateModule (i_bytes, i_numBytes);
+        if (invalid) return invalid;
+    }
+
     IM3Module module;                                                               m3log (parse, "load module: %d bytes", i_numBytes);
 _try {
     module = m3_AllocStruct (M3Module);

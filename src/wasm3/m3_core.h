@@ -277,6 +277,7 @@ bool        IsIntType               (u8 i_wasmType);
 bool        IsRefType               (u8 i_wasmType);    // w4native
 u8          StackTypeOf             (u8 i_wasmType);    // w4native: refs are i64 on the compile stack
 M3Result    ReadRefType             (u8 * o_type, bytes_t * io_bytes, cbytes_t i_end);  // w4native: 0x70 / 0x6f
+M3Result    m3_ValidateModule       (const u8 * i_bytes, u32 i_size);                   // w4native: m3_validate.c
 bool        IsFpType                (u8 i_wasmType);
 bool        Is64BitType             (u8 i_m3Type);
 u32         SizeOfType              (u8 i_m3Type);
