@@ -567,6 +567,8 @@ M3Result  Push  (IM3Compilation o, u8 i_type, u16 i_slot)
     }
 #endif
 
+    i_type = StackTypeOf (i_type);                                          // w4native: references are i64 slots
+
     u16 stackIndex = o->stackIndex++;                                       // printf ("push: %d\n", (i32) i);
 
     if (stackIndex < d_m3MaxFunctionStackHeight)
@@ -636,7 +638,7 @@ M3Result  PopType  (IM3Compilation o, u8 i_type)
 
     u8 topType = GetStackTopType (o);
 
-    if (i_type == topType or o->block.isPolymorphic)
+    if (StackTypeOf (i_type) == topType or o->block.isPolymorphic)      // w4native: refs are i64 on the stack
     {
 _       (Pop (o));
     }
@@ -1141,7 +1143,7 @@ M3Result  ReturnValues  (IM3Compilation o, IM3CompilationScope i_functionBlock, 
 
         for (u16 i = 0; i < numReturns; ++i)
         {
-            u8 returnType = GetFuncTypeResultType (i_functionBlock->type, numReturns - 1 - i);
+            u8 returnType = StackTypeOf (GetFuncTypeResultType (i_functionBlock->type, numReturns - 1 - i));   // w4native
 
             u8 stackType = GetStackTypeFromTop (o, i);  // using FromTop so that only dynamic items are checked
 
@@ -1227,8 +1229,9 @@ static
 M3Result  Compile_ExtendedOpcode  (IM3Compilation o, m3opcode_t i_opcode)
 {
 _try {
-    u8 opcode;
-_   (Read_u8 (& opcode, & o->wasm, o->wasmEnd));             m3log (compile, d_indent " (FC: %" PRIi32 ")", get_indention_string (o), opcode);
+    u32 opcode;                                             // w4native: a LEB128 u32
+_   (ReadLEB_u32 (& opcode, & o->wasm, o->wasmEnd));         m3log (compile, d_indent " (FC: %" PRIi32 ")", get_indention_string (o), opcode);
+    _throwif (m3Err_unknownOpcode, opcode > 0xff);
 
     i_opcode = (i_opcode << 8) | opcode;
 
@@ -1413,6 +1416,8 @@ _   (ReadLEB_u32 (& globalIndex, & o->wasm, o->wasmEnd));
         if (o->module->globals)
         {
             M3Global * global = & o->module->globals [globalIndex];
+            while (global->link)                    // w4native: an import linked to another module's global
+                global = global->link;
 
 _           ((i_opcode == c_waOp_getGlobal) ? Compile_GetGlobal (o, global) : Compile_SetGlobal (o, global));
         }
@@ -1739,6 +1744,9 @@ _   (ReadLEB_u32 (& tableIndex, & o->wasm, o->wasmEnd));
 
     _throwif ("function call type index out of range", typeIndex >= o->module->numFuncTypes);
 
+    _throwif ("table index out of range", tableIndex >= o->module->numTables);  // w4native
+    IM3Table table = o->module->tables [tableIndex].table;
+
     if (IsStackTopInRegister (o))
 _       (PreserveRegisterIfOccupied (o, c_m3Type_i32));
 
@@ -1750,7 +1758,7 @@ _   (CompileCallArgsAndReturn (o, & execTop, type, true));
 
 _   (EmitOp         (o, op_CallIndirect));
     EmitSlotOffset  (o, tableIndexSlot);
-    EmitPointer     (o, o->module);
+    EmitPointer     (o, table);
     EmitPointer     (o, type);              // TODO: unify all types in M3Environment
     EmitSlotOffset  (o, execTop);
 
@@ -1792,6 +1800,166 @@ _   (PushRegister (o, c_m3Type_i32));
 
     _catch: return result;
 }
+
+// w4native: reference types, tables and bulk memory (WebAssembly 2.0)
+
+static M3Result  Compile_Operator  (IM3Compilation o, m3opcode_t i_opcode);
+
+static
+M3Result  ReadTable  (IM3Compilation o, IM3Table * o_table)
+{
+    M3Result result = m3Err_none;
+    u32 index;
+_   (ReadLEB_u32 (& index, & o->wasm, o->wasmEnd));
+    _throwif ("table index out of range", index >= o->module->numTables);
+    * o_table = o->module->tables [index].table;
+    _catch: return result;
+}
+
+static
+M3Result  Compile_RefNull  (IM3Compilation o, m3opcode_t i_opcode)
+{
+    M3Result result = m3Err_none;
+    u8 type;
+_   (ReadRefType (& type, & o->wasm, o->wasmEnd));
+_   (PushConst (o, 0, type));
+    _catch: return result;
+}
+
+static
+M3Result  Compile_RefIsNull  (IM3Compilation o, m3opcode_t i_opcode)
+{
+    return Compile_Operator (o, 0x50);          // a reference is a 64-bit slot: i64.eqz
+}
+
+static
+M3Result  Compile_RefFunc  (IM3Compilation o, m3opcode_t i_opcode)
+{
+    M3Result result = m3Err_none;
+    u32 index;
+_   (ReadLEB_u32 (& index, & o->wasm, o->wasmEnd));
+    IM3Function function = Module_GetFunction (o->module, index);
+    _throwif (m3Err_functionLookupFailed, not function);
+_   (PushConst (o, (u64) (uintptr_t) function, c_m3Type_funcref));
+    _catch: return result;
+}
+
+static
+M3Result  Compile_TableGetSet  (IM3Compilation o, m3opcode_t i_opcode)
+{
+    M3Result result = m3Err_none;
+    IM3Table table;
+_   (ReadTable (o, & table));
+
+    if (i_opcode == 0x25)                       // table.get: index -> ref
+    {
+_       (CopyStackTopToRegister (o, false));
+_       (PopType (o, c_m3Type_i32));
+_       (EmitOp (o, op_TableGet));
+        EmitPointer (o, table);
+_       (PushRegister (o, table ? table->elementType : c_m3Type_funcref));
+    }
+    else                                        // table.set: index, ref
+    {
+_       (CopyStackTopToRegister (o, false));
+_       (EmitOp (o, op_TableSet));
+        EmitPointer (o, table);
+_       (Pop (o));
+_       (EmitSlotNumOfStackTopAndPop (o));
+    }
+    _catch: return result;
+}
+
+static
+M3Result  Compile_TableOp  (IM3Compilation o, m3opcode_t i_opcode)
+{
+    M3Result result = m3Err_none;
+    IM3Table table, source;
+    u32 index;
+
+    switch (i_opcode & 0xff)
+    {
+    case 8:                                     // memory.init data 0: dest, src, count
+    {
+_       (ReadLEB_u32 (& index, & o->wasm, o->wasmEnd));
+        u8 memory;
+_       (Read_u8 (& memory, & o->wasm, o->wasmEnd));
+        _throwif ("data segment index out of range", index >= o->module->numDataSegments);
+_       (CopyStackTopToRegister (o, false));
+_       (EmitOp (o, op_MemInit));
+        EmitPointer (o, & o->module->dataSegments [index]);
+_       (PopType (o, c_m3Type_i32));
+_       (EmitSlotNumOfStackTopAndPop (o));
+_       (EmitSlotNumOfStackTopAndPop (o));
+        break;
+    }
+    case 9:                                     // data.drop
+_       (ReadLEB_u32 (& index, & o->wasm, o->wasmEnd));
+        _throwif ("data segment index out of range", index >= o->module->numDataSegments);
+_       (EmitOp (o, op_DataDrop));
+        EmitPointer (o, & o->module->dataSegments [index]);
+        break;
+    case 12:                                    // table.init elem table: dest, src, count
+_       (ReadLEB_u32 (& index, & o->wasm, o->wasmEnd));
+_       (ReadTable (o, & table));
+        _throwif ("element segment index out of range", index >= o->module->numElementSegments);
+_       (CopyStackTopToRegister (o, false));
+_       (EmitOp (o, op_TableInit));
+        EmitPointer (o, table);
+        EmitPointer (o, & o->module->elementSegments [index]);
+_       (PopType (o, c_m3Type_i32));
+_       (EmitSlotNumOfStackTopAndPop (o));
+_       (EmitSlotNumOfStackTopAndPop (o));
+        break;
+    case 13:                                    // elem.drop
+_       (ReadLEB_u32 (& index, & o->wasm, o->wasmEnd));
+        _throwif ("element segment index out of range", index >= o->module->numElementSegments);
+_       (EmitOp (o, op_ElemDrop));
+        EmitPointer (o, & o->module->elementSegments [index]);
+        break;
+    case 14:                                    // table.copy dest source: dest, src, count
+_       (ReadTable (o, & table));
+_       (ReadTable (o, & source));
+_       (CopyStackTopToRegister (o, false));
+_       (EmitOp (o, op_TableCopy));
+        EmitPointer (o, table);
+        EmitPointer (o, source);
+_       (PopType (o, c_m3Type_i32));
+_       (EmitSlotNumOfStackTopAndPop (o));
+_       (EmitSlotNumOfStackTopAndPop (o));
+        break;
+    case 15:                                    // table.grow: ref, count -> old size or -1
+_       (ReadTable (o, & table));
+_       (CopyStackTopToRegister (o, false));
+_       (EmitOp (o, op_TableGrow));
+        EmitPointer (o, table);
+_       (PopType (o, c_m3Type_i32));
+_       (EmitSlotNumOfStackTopAndPop (o));
+_       (PushRegister (o, c_m3Type_i32));
+        break;
+    case 16:                                    // table.size
+_       (ReadTable (o, & table));
+_       (PreserveRegisterIfOccupied (o, c_m3Type_i32));
+_       (EmitOp (o, op_TableSize));
+        EmitPointer (o, table);
+_       (PushRegister (o, c_m3Type_i32));
+        break;
+    case 17:                                    // table.fill: start, ref, count
+_       (ReadTable (o, & table));
+_       (CopyStackTopToRegister (o, false));
+_       (EmitOp (o, op_TableFill));
+        EmitPointer (o, table);
+_       (PopType (o, c_m3Type_i32));
+_       (EmitSlotNumOfStackTopAndPop (o));
+_       (EmitSlotNumOfStackTopAndPop (o));
+        break;
+    default:
+        _throw (m3Err_unknownOpcode);
+    }
+
+    _catch: return result;
+}
+
 
 static
 M3Result  Compile_Memory_CopyFill  (IM3Compilation o, m3opcode_t i_opcode)
@@ -2011,6 +2179,18 @@ M3Result  Compile_Select  (IM3Compilation o, m3opcode_t i_opcode)
 {
     M3Result result = m3Err_none;
 
+    // w4native: in unreachable code the operands may be missing; the
+    // result is a placeholder of the operands' type (any type will do).
+    if (IsStackPolymorphic (o) and o->stackIndex - o->block.blockStackIndex < 3)
+    {
+        u8 known = GetStackTypeFromTop (o, 1);
+        if (known == c_m3Type_none) known = GetStackTypeFromTop (o, 2);
+        for (int i = 0; i < 3; ++i)
+_           (Pop (o));
+_       (PushAllocatedSlot (o, known == c_m3Type_none ? c_m3Type_i32 : known));
+        goto _catch;
+    }
+
     u16 slots [3] = { c_slotUnused, c_slotUnused, c_slotUnused };
 
     u8 type = GetStackTypeFromTop (o, 1); // get type of selection
@@ -2104,7 +2284,15 @@ _   (ReadLEB_i7 (& valueType, & o->wasm, o->wasmEnd));
     u8 type;
 _   (NormalizeType (& type, valueType));
 
-    _throwif (m3Err_typeMismatch, GetStackTypeFromTop (o, 1) != type);
+    if (IsStackPolymorphic (o) and o->stackIndex - o->block.blockStackIndex < 3)
+    {                                                   // unreachable code, operands missing
+        for (int i = 0; i < 3; ++i)
+_           (Pop (o));
+_       (PushAllocatedSlot (o, type));
+        goto _catch;
+    }
+
+    _throwif (m3Err_typeMismatch, GetStackTypeFromTop (o, 1) != StackTypeOf (type));
 _   (Compile_Select (o, 0x1b));
 
     _catch: return result;
@@ -2270,6 +2458,31 @@ _   (Compile_Operator (o, i_opcode));
 }
 
 
+// w4native: an imported function linked to a function of another module
+// instance: its body is a CallForeign thunk (see m3_exec.h).
+M3Result  CompileForeignFunction  (IM3Module io_module, IM3Function io_function, IM3Function i_target)
+{
+    d_m3Assert (io_module->runtime);
+
+    IM3CodePage page = AcquireCodePageWithCapacity (io_module->runtime, 2);
+
+    if (page)
+    {
+        io_function->compiled = GetPagePC (page);
+        io_function->module = io_module;
+
+        EmitWord (page, op_CallForeign);
+        EmitWord (page, i_target);
+
+        ReleaseCodePage (io_module->runtime, page);
+        return m3Err_none;
+    }
+    else {
+        return m3Err_mallocFailedCodePage;
+    }
+}
+
+
 M3Result  CompileRawFunction  (IM3Module io_module,  IM3Function io_function, const void * i_function, const void * i_userdata)
 {
     d_m3Assert (io_module->runtime);
@@ -2344,7 +2557,9 @@ const M3OpInfo c_operations [] =
     M3OP( "global.get",         1,  none,   d_emptyOpList,                      Compile_GetSetGlobal ), // 0x23
     M3OP( "global.set",         1,  none,   d_emptyOpList,                      Compile_GetSetGlobal ), // 0x24
 
-    M3OP_RESERVED,  M3OP_RESERVED, M3OP_RESERVED,                                                       // 0x25...0x27
+    M3OP( "table.get",          1,  any,    d_emptyOpList,                      Compile_TableGetSet ),  // 0x25 (w4native)
+    M3OP( "table.set",         -2,  none,   d_emptyOpList,                      Compile_TableGetSet ),  // 0x26 (w4native)
+    M3OP_RESERVED,                                                                                      // 0x27
 
     M3OP( "i32.load",           0,  i_32,   d_unaryOpList (i32, Load_i32),      Compile_Load_Store ),   // 0x28
     M3OP( "i64.load",           0,  i_64,   d_unaryOpList (i64, Load_i64),      Compile_Load_Store ),   // 0x29
@@ -2568,6 +2783,9 @@ const M3OpInfo c_operations [] =
 # endif
 
 # if d_m3CascadedOpcodes
+    [0xd0] = M3OP( "ref.null",      1,  any,    d_emptyOpList,  Compile_RefNull ),        // w4native
+    [0xd1] = M3OP( "ref.is_null",   0,  i_32,   d_emptyOpList,  Compile_RefIsNull ),      // w4native
+    [0xd2] = M3OP( "ref.func",      1,  any,    d_emptyOpList,  Compile_RefFunc ),        // w4native
     [c_waOp_extended] = M3OP( "0xFC", 0, c_m3Type_unknown,   d_emptyOpList,  Compile_ExtendedOpcode ),
 # endif
 
@@ -2587,10 +2805,16 @@ const M3OpInfo c_operationsFC [] =
     M3OP_F( "i64.trunc_s:sat/f64",0,  i_64,   d_convertOpList (i64_TruncSat_f64),        Compile_Convert ),  // 0x06
     M3OP_F( "i64.trunc_u:sat/f64",0,  i_64,   d_convertOpList (u64_TruncSat_f64),        Compile_Convert ),  // 0x07
 
-    M3OP_RESERVED, M3OP_RESERVED,
-
+    M3OP( "memory.init",            0,  none,   d_emptyOpList,                           Compile_TableOp ),         // 0x08 (w4native)
+    M3OP( "data.drop",              0,  none,   d_emptyOpList,                           Compile_TableOp ),         // 0x09 (w4native)
     M3OP( "memory.copy",            0,  none,   d_emptyOpList,                           Compile_Memory_CopyFill ), // 0x0a
     M3OP( "memory.fill",            0,  none,   d_emptyOpList,                           Compile_Memory_CopyFill ), // 0x0b
+    M3OP( "table.init",             0,  none,   d_emptyOpList,                           Compile_TableOp ),         // 0x0c (w4native)
+    M3OP( "elem.drop",              0,  none,   d_emptyOpList,                           Compile_TableOp ),         // 0x0d (w4native)
+    M3OP( "table.copy",             0,  none,   d_emptyOpList,                           Compile_TableOp ),         // 0x0e (w4native)
+    M3OP( "table.grow",             0,  i_32,   d_emptyOpList,                           Compile_TableOp ),         // 0x0f (w4native)
+    M3OP( "table.size",             1,  i_32,   d_emptyOpList,                           Compile_TableOp ),         // 0x10 (w4native)
+    M3OP( "table.fill",             0,  none,   d_emptyOpList,                           Compile_TableOp ),         // 0x11 (w4native)
 
 
 # ifdef DEBUG
@@ -2645,6 +2869,7 @@ _       (Read_opcode (& opcode, & o->wasm, o->wasmEnd));                log_opco
             case c_waOp_i32_const: case c_waOp_i64_const:
             case c_waOp_f32_const: case c_waOp_f64_const:
             case c_waOp_getGlobal: case c_waOp_end:
+            case 0xd0: case 0xd2:                       // w4native: ref.null, ref.func
                 break;
             default:
                 _throw(m3Err_restrictedOpcode);

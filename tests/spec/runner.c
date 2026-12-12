@@ -12,9 +12,10 @@
 // and the failures (line numbers refer to the .wast file). Exit status 1
 // when anything failed.
 //
-// Every module instance gets its own wasm3 runtime (wasm3 keeps one memory
-// per runtime); a function imported from a registered instance is linked
-// through a trampoline that calls into that instance's runtime.
+// All module instances live in one wasm3 runtime, like the spec's store; a
+// memory, global or function imported from a registered instance is linked
+// to that instance's export (m3_LinkMemory, m3_LinkGlobal,
+// m3_LinkWasmFunction).
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,7 @@
 
 #include "m3_env.h"
 #include "m3_function.h"
+#include "m3_compile.h"
 #include "wasm3.h"
 
 // --- a small JSON reader ------------------------------------------------------
@@ -32,6 +34,7 @@ typedef struct Json Json;
 struct Json {
     JType   type;
     char*   str;            // J_STR; also object member name in key
+    size_t  len;            // J_STR: length (strings may contain NUL)
     double  num;
     Json**  items;          // J_ARR, J_OBJ
     char**  keys;           // J_OBJ
@@ -71,6 +74,8 @@ static unsigned jhex4 (void) {
     return v;
 }
 
+static size_t jlastLength;
+
 static char* jstring (void) {
     size_t len = 0, cap = 16;
     char*  out = malloc(cap);
@@ -95,6 +100,7 @@ static char* jstring (void) {
     }
     if (*jp == '"') jp++;
     out[len] = 0;
+    jlastLength = len;
     return out;
 }
 
@@ -127,6 +133,7 @@ static Json* jvalue (void) {
     } else if (*jp == '"') {
         j = jnew(J_STR);
         j->str = jstring();
+        j->len = jlastLength;
     } else if (!strncmp(jp, "true", 4) || !strncmp(jp, "false", 5)) {
         j = jnew(J_BOOL);
         j->num = *jp == 't';
@@ -269,12 +276,12 @@ static void formatValue (char* out, size_t n, VType t, uint64_t bits) {
 typedef struct {
     char*      name;              // "$M" or NULL
     char*      registeredAs;      // after "register"
-    IM3Runtime runtime;
     IM3Module  module;
     char*      bytes;             // wasm3 keeps pointers into the module bytes
 } Instance;
 
 static IM3Environment env;
+static IM3Runtime     store;
 static Instance       instances[4096];
 static int            numInstances;
 static Instance*      current;
@@ -299,38 +306,95 @@ static m3ApiRawFunction (spectestPrint) {
     m3ApiSuccess();
 }
 
-// A function imported from another instance: call it in its own runtime.
-static m3ApiRawFunction (trampoline) {
-    IM3Function target = (IM3Function)_ctx->userdata;
-    u32 nArgs = target->funcType->numArgs, nRets = target->funcType->numRets;
-    const void* args[64];
-    const void* rets[64];
-    if (nArgs > 64 || nRets > 64) m3ApiTrap("too many arguments for the trampoline");
-    for (u32 i = 0; i < nArgs; i++) args[i] = &_sp[nRets + i];
-    M3Result r = m3_Call(target, nArgs, args);
-    if (r) return r;
-    for (u32 i = 0; i < nRets; i++) rets[i] = &_sp[i];
-    return m3_GetResults(target, nRets, rets);
-}
+static size_t fieldLength = (size_t)-1;      // set when the name comes from JSON (may hold NULs)
 
-static int sameFuncType (IM3FuncType a, IM3FuncType b) {
-    if (a->numArgs != b->numArgs || a->numRets != b->numRets) return 0;
-    return !memcmp(a->types, b->types, a->numArgs + a->numRets);
+static int findExportIndex (Instance* in, const char* field, uint8_t kind, uint32_t* index) {
+    IM3Module m = in->module;
+    size_t n = fieldLength != (size_t)-1 ? fieldLength : strlen(field);
+    for (u32 i = 0; i < m->numExports; i++) {
+        if (m->exports[i].kind == kind && m->exports[i].nameLength == n && !memcmp(m->exports[i].name, field, n)) {
+            *index = m->exports[i].index;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 static IM3Function findExport (Instance* in, const char* field) {
+    uint32_t index;
+    if (!findExportIndex(in, field, 0, &index) || index >= in->module->numFunctions) return NULL;
+    return &in->module->functions[index];
+}
+
+static IM3Global findExportedGlobal (Instance* in, const char* field) {
+    uint32_t index;
+    if (!findExportIndex(in, field, 3, &index) || index >= in->module->numGlobals) return NULL;
+    return &in->module->globals[index];
+}
+
+// spectest's exports, as a module instance of its own. Assembled by wat2wasm from
+//   (module
+//     (table (export "table") 10 20 funcref)
+//     (memory (export "memory") 1 2)
+//     (global (export "global_i32") i32 (i32.const 666))
+//     (global (export "global_i64") i64 (i64.const 666))
+//     (global (export "global_f32") f32 (f32.const 666.6))
+//     (global (export "global_f64") f64 (f64.const 666.6)))
+static Instance spectest;
+
+static void makeSpectest (void) {
+    static const unsigned char wasm[] = {
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x04, 0x05, 0x01, 0x70, 0x01, 0x0a, 0x14, 0x05,
+        0x04, 0x01, 0x01, 0x01, 0x02, 0x06, 0x21, 0x04, 0x7f, 0x00, 0x41, 0x9a, 0x05, 0x0b, 0x7e, 0x00,
+        0x42, 0x9a, 0x05, 0x0b, 0x7d, 0x00, 0x43, 0x66, 0xa6, 0x26, 0x44, 0x0b, 0x7c, 0x00, 0x44, 0xcd,
+        0xcc, 0xcc, 0xcc, 0xcc, 0xd4, 0x84, 0x40, 0x0b, 0x07, 0x46, 0x06, 0x05, 0x74, 0x61, 0x62, 0x6c,
+        0x65, 0x01, 0x00, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00, 0x0a, 0x67, 0x6c, 0x6f,
+        0x62, 0x61, 0x6c, 0x5f, 0x69, 0x33, 0x32, 0x03, 0x00, 0x0a, 0x67, 0x6c, 0x6f, 0x62, 0x61, 0x6c,
+        0x5f, 0x69, 0x36, 0x34, 0x03, 0x01, 0x0a, 0x67, 0x6c, 0x6f, 0x62, 0x61, 0x6c, 0x5f, 0x66, 0x33,
+        0x32, 0x03, 0x02, 0x0a, 0x67, 0x6c, 0x6f, 0x62, 0x61, 0x6c, 0x5f, 0x66, 0x36, 0x34, 0x03, 0x03,
+    };
+    M3Result r = m3_ParseModule(env, &spectest.module, wasm, sizeof(wasm));
+    if (!r) r = m3_LoadModule(store, spectest.module);
+    if (r) {
+        fprintf(stderr, "spectest module: %s\n", r);
+        exit(2);
+    }
+    spectest.registeredAs = "spectest";
+}
+
+// Link the imports that must be in place before instantiation (memories,
+// globals); returns NULL or why the module is unlinkable.
+static const char* linkDataImports (Instance* in) {
     IM3Module m = in->module;
-    for (u32 i = 0; i < m->numFunctions; i++) {
-        IM3Function f = &m->functions[i];
-        for (u32 n = 0; n < f->numNames; n++) {
-            if (f->names[n] && !strcmp(f->names[n], field)) return f;
-        }
+    uint32_t index;
+    if (m->memoryImported) {
+        Instance* from = !strcmp(m->memoryImport.moduleUtf8, "spectest") ? &spectest : findRegistered(m->memoryImport.moduleUtf8);
+        if (!from) return "unknown import module";
+        if (!findExportIndex(from, m->memoryImport.fieldUtf8, 2, &index)) return "unknown import";
+        if (m3_LinkMemory(m, m3_GetModuleMemory(from->module))) return "incompatible import type";
+    }
+    for (u32 i = 0; i < m->numTables; i++) {
+        M3TableInfo* t = &m->tables[i];
+        if (!t->imported) continue;
+        Instance* from = !strcmp(t->import.moduleUtf8, "spectest") ? &spectest : findRegistered(t->import.moduleUtf8);
+        if (!from) return "unknown import module";
+        if (!findExportIndex(from, t->import.fieldUtf8, 1, &index)) return "unknown import";
+        if (m3_LinkTable(m, i, m3_GetModuleTable(from->module, index))) return "incompatible import type";
+    }
+    for (u32 i = 0; i < m->numGlobals; i++) {
+        IM3Global g = &m->globals[i];
+        if (!g->imported) continue;
+        Instance* from = !strcmp(g->import.moduleUtf8, "spectest") ? &spectest : findRegistered(g->import.moduleUtf8);
+        if (!from) return "unknown import module";
+        IM3Global src = findExportedGlobal(from, g->import.fieldUtf8);
+        if (!src) return "unknown import";
+        if (m3_LinkGlobal(g, src)) return "incompatible import type";
     }
     return NULL;
 }
 
-// Link every import; returns NULL or why the module is unlinkable.
-static const char* linkImports (Instance* in) {
+// Link function imports (after m3_LoadModule).
+static const char* linkFunctionImports (Instance* in) {
     IM3Module m = in->module;
     for (u32 i = 0; i < m->numFunctions; i++) {
         IM3Function f = &m->functions[i];
@@ -339,7 +403,6 @@ static const char* linkImports (Instance* in) {
         const char* field = f->import.fieldUtf8;
         M3Result r;
         if (!strcmp(mod, "spectest")) {
-            if (strncmp(field, "print", 5) != 0) return "unknown spectest function";
             static const struct { const char* name; const char* sig; } prints[] = {
                 { "print", "v()" }, { "print_i32", "v(i)" }, { "print_i64", "v(I)" }, { "print_f32", "v(f)" },
                 { "print_f64", "v(F)" }, { "print_i32_f32", "v(if)" }, { "print_f64_f64", "v(FF)" },
@@ -348,36 +411,17 @@ static const char* linkImports (Instance* in) {
             for (size_t p = 0; p < sizeof(prints) / sizeof(prints[0]); p++) {
                 if (!strcmp(field, prints[p].name)) sig = prints[p].sig;
             }
-            if (!sig) return "unknown spectest function";
+            if (!sig) return "unknown import";
             r = m3_LinkRawFunction(m, mod, field, sig, spectestPrint);
+            if (r == m3Err_functionLookupFailed) r = NULL;
+            if (r) return "incompatible import type";
         } else {
             Instance* from = findRegistered(mod);
             if (!from) return "unknown import module";
             IM3Function target = findExport(from, field);
             if (!target) return "unknown import";
-            if (!sameFuncType(target->funcType, f->funcType)) return "incompatible import type";
-            r = m3_LinkRawFunctionEx(m, mod, field, NULL, trampoline, target);
-        }
-        if (r && r != m3Err_functionLookupFailed) return r;
-    }
-    for (u32 i = 0; i < m->numGlobals; i++) {
-        IM3Global g = &m->globals[i];
-        if (!g->imported) continue;
-        const char* mod = g->import.moduleUtf8;
-        const char* field = g->import.fieldUtf8;
-        if (!strcmp(mod, "spectest")) {
-            if (!strcmp(field, "global_i32") && g->type == c_m3Type_i32) g->i32Value = 666;
-            else if (!strcmp(field, "global_i64") && g->type == c_m3Type_i64) g->i64Value = 666;
-            else if (!strcmp(field, "global_f32") && g->type == c_m3Type_f32) g->f32Value = 666.6f;
-            else if (!strcmp(field, "global_f64") && g->type == c_m3Type_f64) g->f64Value = 666.6;
-            else return "unknown spectest global";
-        } else {
-            Instance* from = findRegistered(mod);
-            if (!from) return "unknown import module";
-            IM3Global src = m3_FindGlobal(from->module, field);
-            if (!src) return "unknown import";
-            if (src->type != g->type || src->isMutable != g->isMutable) return "incompatible import type";
-            g->i64Value = src->i64Value;      // a copy: sharing mutable globals needs engine support
+            r = m3_LinkWasmFunction(m, mod, field, target);
+            if (r) return "incompatible import type";
         }
     }
     return NULL;
@@ -399,15 +443,23 @@ static LoadResult loadModule (const char* file, Instance* out, const char** why)
         *why = r;
         return LOAD_MALFORMED;
     }
-    out->runtime = m3_NewRuntime(env, 64 * 1024, NULL);
-    r = m3_LoadModule(out->runtime, out->module);
-    if (r) {
-        m3_FreeModule(out->module);
-        out->module = NULL;
+    const char* link = linkDataImports(out);
+    if (link) {
+        *why = link;
+        return LOAD_UNLINKABLE;
+    }
+    r = m3_LoadModule(store, out->module);
+    if (r && strncmp(r, "[trap]", 6) != 0) {
         *why = r;
         return LOAD_MALFORMED;
     }
-    const char* link = linkImports(out);
+    // A trap while applying segments still leaves a linked instance: its
+    // functions may already be in an imported table.
+    link = linkFunctionImports(out);
+    if (r) {
+        *why = r;
+        return LOAD_TRAP;
+    }
     if (link) {
         *why = link;
         return LOAD_UNLINKABLE;
@@ -438,13 +490,17 @@ static Outcome runAction (const Json* action) {
     Outcome o = { 0 };
     const char* type = jstr(action, "type");
     const char* field = jstr(action, "field");
+    Json* fieldJ = jget(action, "field");
+    fieldLength = fieldJ ? fieldJ->len : (size_t)-1;
     Instance* in = findInstance(jstr(action, "module"));
     if (!in || !in->module) {
         o.error = "no such module instance";
         return o;
     }
     if (type && !strcmp(type, "get")) {
-        IM3Global g = m3_FindGlobal(in->module, field);
+        IM3Global g = findExportedGlobal(in, field);
+        fieldLength = (size_t)-1;
+        while (g && g->link) g = g->link;
         if (!g) {
             o.error = "no such global";
             return o;
@@ -455,10 +511,15 @@ static Outcome runAction (const Json* action) {
         if (g->type == c_m3Type_i32 || g->type == c_m3Type_f32) o.values[0] &= 0xffffffffull;
         return o;
     }
-    IM3Function f = NULL;
-    M3Result r = m3_FindFunction(&f, in->runtime, field);
-    if (r || !f) {
-        o.error = r ? r : "no such function";
+    IM3Function f = findExport(in, field);
+    fieldLength = (size_t)-1;
+    M3Result r;
+    if (!f) {
+        o.error = "no such function";
+        return o;
+    }
+    if (!f->compiled && (r = CompileFunction(f)) != NULL) {
+        o.error = r;
         return o;
     }
     Json* args = jget(action, "args");
@@ -474,7 +535,7 @@ static Outcome runAction (const Json* action) {
         argv[i] = v.bits;
         argp[i] = &argv[i];
     }
-    m3_ResetErrorInfo(in->runtime);
+    m3_ResetErrorInfo(store);
     r = m3_Call(f, (uint32_t)n, argp);
     if (r) {
         o.error = r;
@@ -615,6 +676,8 @@ int main (int argc, char** argv) {
     Json* root = jvalue();
     Json* commands = jget(root, "commands");
     env = m3_NewEnvironment();
+    store = m3_NewRuntime(env, 64 * 1024, NULL);
+    makeSpectest();
     for (int i = 0; commands && i < commands->count; i++) command(commands->items[i]);
 
     printf("SPEC %s passed %d failed %d skipped %d\n", slash ? slash + 1 : file, passed, failed, skipped);

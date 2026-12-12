@@ -11,11 +11,74 @@
 #include "m3_info.h"
 
 
-M3Result  ParseType_Table  (IM3Module io_module, bytes_t i_bytes, cbytes_t i_end)
+// w4native: reference types and tables (WebAssembly 2.0)
+M3Result  ReadRefType  (u8 * o_type, bytes_t * io_bytes, cbytes_t i_end)
+{
+    M3Result result = m3Err_none;
+    u8 code;
+_   (Read_u8 (& code, io_bytes, i_end));
+    if (code == 0x70)       * o_type = c_m3Type_funcref;
+    else if (code == 0x6f)  * o_type = c_m3Type_externref;
+    else _throw (m3Err_invalidTypeId);
+    _catch: return result;
+}
+
+
+M3Result  ParseType_Table  (M3TableInfo * o_table, bytes_t * io_bytes, cbytes_t i_end)
 {
     M3Result result = m3Err_none;
 
-    return result;
+_   (ReadRefType (& o_table->elementType, io_bytes, i_end));
+    u8 flag;
+_   (ReadLEB_u7 (& flag, io_bytes, i_end));
+    _throwif (m3Err_wasmMalformed, flag > 1);
+_   (ReadLEB_u32 (& o_table->initSize, io_bytes, i_end));
+    o_table->hasMax = flag == 1;
+    o_table->maxSize = 0;
+    if (o_table->hasMax)
+_       (ReadLEB_u32 (& o_table->maxSize, io_bytes, i_end));
+
+    _catch: return result;
+}
+
+
+static M3Result  AddTable  (IM3Module io_module, M3TableInfo ** o_table)
+{
+    M3Result result = m3Err_none;
+    _throwif ("too many tables", io_module->numTables >= 100000);
+    io_module->tables = m3_ReallocArray (M3TableInfo, io_module->tables, io_module->numTables + 1, io_module->numTables);
+    _throwifnull (io_module->tables);
+    * o_table = & io_module->tables [io_module->numTables++];
+    memset (* o_table, 0, sizeof (M3TableInfo));
+    _catch: return result;
+}
+
+
+M3Result  ParseSection_Table  (IM3Module io_module, bytes_t i_bytes, cbytes_t i_end)
+{
+    M3Result result = m3Err_none;
+
+    u32 numTables;
+_   (ReadLEB_u32 (& numTables, & i_bytes, i_end));
+    for (u32 i = 0; i < numTables; ++i)
+    {
+        M3TableInfo * table;
+_       (AddTable (io_module, & table));
+_       (ParseType_Table (table, & i_bytes, i_end));
+    }
+    _throwif (m3Err_wasmSectionUnderrun, i_bytes != i_end);
+
+    _catch: return result;
+}
+
+
+M3Result  ParseSection_DataCount  (IM3Module io_module, bytes_t i_bytes, cbytes_t i_end)
+{
+    M3Result result = m3Err_none;
+_   (ReadLEB_u32 (& io_module->dataCount, & i_bytes, i_end));
+    io_module->hasDataCount = true;
+    _throwif (m3Err_wasmSectionUnderrun, i_bytes != i_end);
+    _catch: return result;
 }
 
 
@@ -29,6 +92,7 @@ _   (ReadLEB_u7 (& flag, io_bytes, i_end));                   // really a u1
 _   (ReadLEB_u32 (& o_memory->initPages, io_bytes, i_end));
 
     o_memory->maxPages = 0;
+    o_memory->hasMax = (flag & (1u << 0)) != 0;
     if (flag & (1u << 0))
 _       (ReadLEB_u32 (& o_memory->maxPages, io_bytes, i_end));
 
@@ -183,9 +247,16 @@ _               (Module_AddFunction (io_module, typeIndex, & import))
             }
             break;
 
-            case d_externalKind_table:
-//                  result = ParseType_Table (& i_bytes, i_end);
-                break;
+            case d_externalKind_table:                                      // w4native
+            {
+                M3TableInfo * table;
+_               (AddTable (io_module, & table));
+_               (ParseType_Table (table, & i_bytes, i_end));
+                table->imported = true;
+                table->import = import;
+                import = clearImport;
+            }
+            break;
 
             case d_externalKind_memory:
             {
@@ -242,9 +313,28 @@ _   (ReadLEB_u32 (& numExports, & i_bytes, i_end));                             
         u8 exportKind;
         u32 index;
 
+        u32 nameLength;                                                             // w4native
+        {
+            bytes_t peek = i_bytes;
+_           (ReadLEB_u32 (& nameLength, & peek, i_end));
+        }
+        bytes_t nameBytes = i_bytes;
 _       (Read_utf8 (& utf8, & i_bytes, i_end));
+        nameBytes = i_bytes - nameLength;
 _       (Read_u8 (& exportKind, & i_bytes, i_end));
 _       (ReadLEB_u32 (& index, & i_bytes, i_end));                                  m3log (parse, "    index: %3d; kind: %d; export: '%s'; ", index, (u32) exportKind, utf8);
+
+        // w4native: the full export list
+        io_module->exports = m3_ReallocArray (M3Export, io_module->exports, io_module->numExports + 1, io_module->numExports);
+        _throwifnull (io_module->exports);
+        {
+            M3Export * e = & io_module->exports [io_module->numExports++];
+            char * copy = m3_Malloc ("Export name", nameLength + 1);
+            _throwifnull (copy);
+            memcpy (copy, nameBytes, nameLength);
+            copy [nameLength] = 0;
+            e->name = copy; e->nameLength = nameLength; e->index = index; e->kind = exportKind;
+        }
 
         if (exportKind == d_externalKind_function)
         {
@@ -271,12 +361,7 @@ _       (ReadLEB_u32 (& index, & i_bytes, i_end));                              
             io_module->memoryExportName = utf8;
             utf8 = NULL; // ownership transferred to M3Module
         }
-        else if (exportKind == d_externalKind_table)
-        {
-            m3_Free (io_module->table0ExportName);
-            io_module->table0ExportName = utf8;
-            utf8 = NULL; // ownership transferred to M3Module
-        }
+
 
         m3_Free (utf8);
     }
@@ -325,6 +410,9 @@ M3Result  Parse_InitExpr  (M3Module * io_module, bytes_t * io_bytes, cbytes_t i_
 }
 
 
+// w4native: element segments in all eight binary forms (WebAssembly 2.0):
+// bit 0 passive/declarative, bit 1 explicit table index or declarative,
+// bit 2 items are expressions. The items are evaluated at instantiation.
 M3Result  ParseSection_Element  (IM3Module io_module, bytes_t i_bytes, cbytes_t i_end)
 {
     M3Result result = m3Err_none;
@@ -334,9 +422,63 @@ _   (ReadLEB_u32 (& numSegments, & i_bytes, i_end));                         m3l
 
     _throwif ("too many element segments", numSegments > d_m3MaxSaneElementSegments);
 
-    io_module->elementSection = i_bytes;
-    io_module->elementSectionEnd = i_end;
+    io_module->elementSegments = m3_AllocArray (M3ElementSegment, numSegments);
+    _throwifnull (io_module->elementSegments);
     io_module->numElementSegments = numSegments;
+
+    for (u32 i = 0; i < numSegments; ++i)
+    {
+        M3ElementSegment * seg = & io_module->elementSegments [i];
+        u32 flags;
+_       (ReadLEB_u32 (& flags, & i_bytes, i_end));
+        _throwif (m3Err_wasmMalformed, flags > 7);
+
+        seg->usesExpressions = (flags & 4) != 0;
+        seg->elementType = c_m3Type_funcref;
+        seg->mode = (flags & 1) ? ((flags & 2) ? c_m3SegmentDeclarative : c_m3SegmentPassive) : c_m3SegmentActive;
+
+        if (seg->mode == c_m3SegmentActive)
+        {
+            if (flags & 2)
+            {
+_               (ReadLEB_u32 (& seg->tableIndex, & i_bytes, i_end));
+            }
+            seg->offsetExpr = i_bytes;
+_           (Parse_InitExpr (io_module, & i_bytes, i_end));
+            seg->offsetExprSize = (u32) (i_bytes - seg->offsetExpr);
+        }
+
+        if (flags & 3)                                  // an element kind or reference type
+        {
+            if (seg->usesExpressions)
+            {
+_               (ReadRefType (& seg->elementType, & i_bytes, i_end));
+            }
+            else
+            {
+                u8 kind;
+_               (Read_u8 (& kind, & i_bytes, i_end));
+                _throwif (m3Err_wasmMalformed, kind != 0);    // elemkind: funcref
+            }
+        }
+
+_       (ReadLEB_u32 (& seg->count, & i_bytes, i_end));
+        _throwif ("too many elements", seg->count > d_m3MaxSaneTableSize);
+        seg->items = i_bytes;
+        for (u32 e = 0; e < seg->count; ++e)
+        {
+            if (seg->usesExpressions)
+            {
+_               (Parse_InitExpr (io_module, & i_bytes, i_end));
+            }
+            else
+            {
+                u32 functionIndex;
+_               (ReadLEB_u32 (& functionIndex, & i_bytes, i_end));
+            }
+        }
+    }
+    _throwif (m3Err_wasmSectionUnderrun, i_bytes != i_end);
 
     _catch: return result;
 }
@@ -426,13 +568,23 @@ _   (ReadLEB_u32 (& numDataSegments, & i_bytes, i_end));                        
     {
         M3DataSegment * segment = & io_module->dataSegments [i];
 
-_       (ReadLEB_u32 (& segment->memoryRegion, & i_bytes, i_end));
+        // w4native: 0 = active (memory 0), 1 = passive, 2 = active with a memory index
+        u32 flags;
+_       (ReadLEB_u32 (& flags, & i_bytes, i_end));
+        _throwif (m3Err_wasmMalformed, flags > 2);
+        segment->memoryRegion = 0;
+        segment->passive = flags == 1;
+        if (flags == 2)
+_           (ReadLEB_u32 (& segment->memoryRegion, & i_bytes, i_end));
 
-        segment->initExpr = i_bytes;
-_       (Parse_InitExpr (io_module, & i_bytes, i_end));
-        segment->initExprSize = (u32) (i_bytes - segment->initExpr);
+        if (not segment->passive)
+        {
+            segment->initExpr = i_bytes;
+_           (Parse_InitExpr (io_module, & i_bytes, i_end));
+            segment->initExprSize = (u32) (i_bytes - segment->initExpr);
 
-        _throwif (m3Err_wasmMissingInitExpr, segment->initExprSize <= 1);
+            _throwif (m3Err_wasmMissingInitExpr, segment->initExprSize <= 1);
+        }
 
 _       (ReadLEB_u32 (& segment->size, & i_bytes, i_end));
         segment->data = i_bytes;                                                    m3log (parse, "    segment [%u]  memory: %u;  expr-size: %d;  size: %d",
@@ -579,7 +731,7 @@ M3Result  ParseModuleSection  (M3Module * o_module, u8 i_sectionType, bytes_t i_
         ParseSection_Type,      // 1
         ParseSection_Import,    // 2
         ParseSection_Function,  // 3
-        NULL,                   // 4: TODO Table
+        ParseSection_Table,     // 4 (w4native)
         ParseSection_Memory,    // 5
         ParseSection_Global,    // 6
         ParseSection_Export,    // 7
@@ -587,7 +739,7 @@ M3Result  ParseModuleSection  (M3Module * o_module, u8 i_sectionType, bytes_t i_
         ParseSection_Element,   // 9
         ParseSection_Code,      // 10
         ParseSection_Data,      // 11
-        NULL,                   // 12: TODO DataCount
+        ParseSection_DataCount, // 12 (w4native)
     };
 
     M3Parser parser = NULL;

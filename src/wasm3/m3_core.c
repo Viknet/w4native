@@ -208,12 +208,30 @@ M3Result NormalizeType (u8 * o_type, i8 i_convolutedWasmType)
     // declarations parse. Actual v128 opcodes still hit
     // m3Err_unknownOpcode at compile time — we just stop refusing
     // unused SIMD slots that auto-vectorization emits.
+    else if (type == 0x10)                          // w4native: funcref (0x70)
+        type = c_m3Type_funcref;
+    else if (type == 0x11)                          // w4native: externref (0x6f)
+        type = c_m3Type_externref;
     else if (type < c_m3Type_i32 or type > c_m3Type_v128)
         result = m3Err_invalidTypeId;
 
     * o_type = type;
 
     return result;
+}
+
+
+// w4native: reference values live in 64-bit integer slots and registers;
+// the compiler's operand stack holds them as i64.
+bool  IsRefType  (u8 i_m3Type)
+{
+    return (i_m3Type == c_m3Type_funcref or i_m3Type == c_m3Type_externref);
+}
+
+
+u8  StackTypeOf  (u8 i_m3Type)
+{
+    return IsRefType (i_m3Type) ? c_m3Type_i64 : i_m3Type;
 }
 
 
@@ -342,11 +360,12 @@ M3Result  Read_opcode  (m3opcode_t * o_value, bytes_t  * io_bytes, cbytes_t i_en
 #if d_m3CascadedOpcodes == 0
         if (M3_UNLIKELY(opcode == c_waOp_extended))
         {
-            if (ptr < i_end)
-            {
-                opcode = (opcode << 8) | (* ptr++);
-            }
-            else return m3Err_wasmUnderrun;
+            // w4native: the sub-opcode is a LEB128 u32, not a byte
+            u32 sub;
+            M3Result r = ReadLEB_u32 (& sub, & ptr, i_end);
+            if (r) return r;
+            if (sub > 0xff) return m3Err_unknownOpcode;
+            opcode = (opcode << 8) | sub;
         }
 #endif
         * o_value = opcode;

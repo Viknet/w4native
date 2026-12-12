@@ -22,6 +22,7 @@ typedef struct M3MemoryInfo
     u32     initPages;
     u32     maxPages;
     u32     pageSize;
+    bool    hasMax;         // w4native: a declared maximum (maxPages may be 0)
 }
 M3MemoryInfo;
 
@@ -33,6 +34,7 @@ typedef struct M3Memory
     u32                     numPages;
     u32                     maxPages;
     u32                     pageSize;
+    bool                    hasMax;         // w4native: declared maximum, for import matching
 }
 M3Memory;
 
@@ -49,8 +51,67 @@ typedef struct M3DataSegment
     u32                     initExprSize;
     u32                     memoryRegion;
     u32                     size;
+    bool                    passive;            // w4native: only for memory.init
+    bool                    dropped;            // w4native: data.drop, or applied at instantiation
 }
 M3DataSegment;
+
+
+// w4native: tables (WebAssembly 2.0). A table holds references: an
+// IM3Function (funcref), a host value (externref), or 0 for null. A table
+// object is shared by every module that imports it.
+typedef struct M3Table
+{
+    u64 *                   elements;
+    u32                     size;
+    u32                     maxSize;
+    bool                    hasMax;
+    u8                      elementType;        // c_m3Type_funcref or c_m3Type_externref
+}
+M3Table;
+
+typedef M3Table *           IM3Table;
+
+typedef struct M3TableInfo                      // a module's table index
+{
+    M3ImportInfo            import;
+    IM3Table                table;              // own or linked, from m3_LoadModule on
+    IM3Table                link;               // m3_LinkTable, before m3_LoadModule
+    u32                     initSize;
+    u32                     maxSize;
+    bool                    hasMax;
+    bool                    imported;
+    bool                    owned;
+    u8                      elementType;
+}
+M3TableInfo;
+
+enum { c_m3SegmentActive, c_m3SegmentPassive, c_m3SegmentDeclarative };
+
+typedef struct M3ElementSegment                 // w4native: all eight binary forms
+{
+    bytes_t                 offsetExpr;         // active segments
+    u32                     offsetExprSize;
+    u32                     tableIndex;
+    bytes_t                 items;              // the item vector, after its count
+    u32                     count;
+    u8                      mode;
+    u8                      elementType;
+    bool                    usesExpressions;    // items are constant expressions, not function indices
+
+    u64 *                   refs;               // evaluated at instantiation
+    u32                     numRefs;            // 0 after elem.drop
+}
+M3ElementSegment;
+
+typedef struct M3Export                         // w4native: every export, by name
+{
+    cstr_t                  name;
+    u32                     nameLength;         // names may contain NUL bytes
+    u32                     index;
+    u8                      kind;
+}
+M3Export;
 
 //---------------------------------------------------------------------------------------------------------------------------------
 
@@ -74,6 +135,7 @@ typedef struct M3Global
     u8                      type;
     bool                    imported;
     bool                    isMutable;
+    struct M3Global *       link;           // w4native: an import linked to another module's global (m3_LinkGlobal)
 }
 M3Global;
 
@@ -107,17 +169,29 @@ typedef struct M3Module
     M3Global *              globals;
 
     u32                     numElementSegments;
-    bytes_t                 elementSection;
-    bytes_t                 elementSectionEnd;
+    M3ElementSegment *      elementSegments;    // w4native
 
-    IM3Function *           table0;
-    u32                     table0Size;
-    const char*             table0ExportName;
+    u32                     numTables;          // w4native: imported tables first
+    M3TableInfo *           tables;
+
+    u32                     numExports;         // w4native
+    M3Export *              exports;
+
+    bool                    hasDataCount;       // w4native: the DataCount section
+    u32                     dataCount;
 
     M3MemoryInfo            memoryInfo;
     M3ImportInfo            memoryImport;
     bool                    memoryImported;
     const char*             memoryExportName;
+
+    // w4native: a memory per module instance. `memory` is the runtime's
+    // own memory (a host-provided import, or the first module defining one),
+    // a memory this module owns, or one linked from another module
+    // (m3_LinkMemory, before m3_LoadModule).
+    struct M3Memory *       memory;
+    struct M3Memory *       memoryLink;
+    bool                    memoryOwned;
 
     //bool                    hasWasmCodeCopy;
 
@@ -143,7 +217,7 @@ typedef struct M3Environment
 
     IM3FuncType             funcTypes;                          // linked list of unique M3FuncType structs that can be compared using pointer-equivalence
 
-    IM3FuncType             retFuncTypes [c_m3Type_unknown];    // these 'point' to elements in the linked list above.
+    IM3FuncType             retFuncTypes [c_m3Type_unknown];    // w4native: c_m3Type_unknown now counts the reference types    // these 'point' to elements in the linked list above.
                                                                 // the number of elements must match the basic types as per M3ValueType
     M3CodePage *            pagesReleased;
 
@@ -204,6 +278,7 @@ void                        InitRuntime                 (IM3Runtime io_runtime, 
 void                        Runtime_Release             (IM3Runtime io_runtime);
 
 M3Result                    ResizeMemory                (IM3Runtime io_runtime, u32 i_numPages);
+M3Result                    ResizeMemoryOf              (IM3Memory io_memory, IM3Runtime io_runtime, u32 i_numPages);
 
 typedef void *              (* ModuleVisitor)           (IM3Module i_module, void * i_info);
 void *                      ForEachModule               (IM3Runtime i_runtime, ModuleVisitor i_visitor, void * i_info);

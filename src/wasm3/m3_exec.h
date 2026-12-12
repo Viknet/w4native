@@ -123,13 +123,25 @@ d_m3RetSig  Call  (d_m3OpSig)
     nextOpDirect();
 }
 
+// w4native: an f32 sits in the f64 FP register bit for bit. Converting
+// f32 <-> f64 on every register move would quiet signaling NaNs, which
+// WebAssembly must preserve through locals, select, loads and stores.
+// d_regRead / d_regWrite only differ from a plain cast / assignment when an
+// f32 meets the f64 register.
+static inline f32  m3_regToF32  (f64 r) { f32 v; memcpy (& v, & r, sizeof v); return v; }
+static inline f64  m3_f32ToReg  (f32 v) { f64 r = 0; memcpy (& r, & v, sizeof v); return r; }
+static inline f32  m3_castToF32 (f64 v) { return (f32) v; }
+static inline f64  m3_keepF64   (f64 v) { return v; }
+#define d_regRead(TYPE, REG)    _Generic ((TYPE) 0, f32: _Generic ((REG), f64: m3_regToF32, default: m3_castToF32) (REG), default: (TYPE) (REG))
+#define d_regWrite(RES, VALUE)  ((RES) = _Generic ((RES), f64: _Generic ((VALUE), f32: m3_f32ToReg, default: m3_keepF64) (VALUE), default: (VALUE)))
+
 // TODO: OK, this needs some explanation here ;0
 
 #define d_m3CommutativeOpMacro(RES, REG, TYPE, NAME, OP, ...) \
 d_m3Op(TYPE##_##NAME##_rs)                              \
 {                                                       \
     TYPE operand = slot (TYPE);                         \
-    OP((RES), operand, ((TYPE) REG), ##__VA_ARGS__);    \
+    OP((RES), operand, d_regRead (TYPE, REG), ##__VA_ARGS__);    \
     nextOp ();                                          \
 }                                                       \
 d_m3Op(TYPE##_##NAME##_ss)                              \
@@ -144,7 +156,7 @@ d_m3Op(TYPE##_##NAME##_ss)                              \
 d_m3Op(TYPE##_##NAME##_sr)                              \
 {                                                       \
     TYPE operand = slot (TYPE);                         \
-    OP((RES), ((TYPE) REG), operand, ##__VA_ARGS__);    \
+    OP((RES), d_regRead (TYPE, REG), operand, ##__VA_ARGS__);    \
     nextOp ();                                          \
 }                                                       \
 d_m3CommutativeOpMacro(RES, REG, TYPE,NAME, OP, ##__VA_ARGS__)
@@ -155,8 +167,8 @@ d_m3CommutativeOpMacro(RES, REG, TYPE,NAME, OP, ##__VA_ARGS__)
 #define d_m3CommutativeOpMacro_f(TYPE, NAME, MACRO, ...)    d_m3CommutativeOpMacro  (_fp0, _fp0, TYPE, NAME, MACRO, ##__VA_ARGS__)
 #define d_m3OpMacro_f(TYPE, NAME, MACRO, ...)               d_m3OpMacro             (_fp0, _fp0, TYPE, NAME, MACRO, ##__VA_ARGS__)
 
-#define M3_FUNC(RES, A, B, OP)  (RES) = OP((A), (B))        // Accept functions: res = OP(a,b)
-#define M3_OPER(RES, A, B, OP)  (RES) = ((A) OP (B))        // Accept operators: res = a OP b
+#define M3_FUNC(RES, A, B, OP)  d_regWrite (RES, OP((A), (B)))        // Accept functions: res = OP(a,b)
+#define M3_OPER(RES, A, B, OP)  d_regWrite (RES, ((A) OP (B)))        // Accept operators: res = a OP b
 
 #define d_m3CommutativeOpFunc_i(TYPE, NAME, OP)     d_m3CommutativeOpMacro_i    (TYPE, NAME, M3_FUNC, OP)
 #define d_m3OpFunc_i(TYPE, NAME, OP)                d_m3OpMacro_i               (TYPE, NAME, M3_FUNC, OP)
@@ -266,7 +278,7 @@ d_m3OpFunc_f(f64, CopySign, copysign);
 #define d_m3UnaryMacro(RES, REG, TYPE, NAME, OP, ...)   \
 d_m3Op(TYPE##_##NAME##_r)                           \
 {                                                   \
-    OP((RES), (TYPE) REG, ##__VA_ARGS__);           \
+    OP((RES), d_regRead (TYPE, REG), ##__VA_ARGS__);    \
     nextOp ();                                      \
 }                                                   \
 d_m3Op(TYPE##_##NAME##_s)                           \
@@ -276,17 +288,28 @@ d_m3Op(TYPE##_##NAME##_s)                           \
     nextOp ();                                      \
 }
 
-#define M3_UNARY(RES, X, OP) (RES) = OP(X)
+#define M3_UNARY(RES, X, OP) d_regWrite (RES, OP(X))
 #define d_m3UnaryOp_i(TYPE, NAME, OPERATION)        d_m3UnaryMacro( _r0,  _r0, TYPE, NAME, M3_UNARY, OPERATION)
 #define d_m3UnaryOp_f(TYPE, NAME, OPERATION)        d_m3UnaryMacro(_fp0, _fp0, TYPE, NAME, M3_UNARY, OPERATION)
 
 #if d_m3HasFloat
 d_m3UnaryOp_f (f32, Abs,        fabsf);         d_m3UnaryOp_f (f64, Abs,        fabs);
-d_m3UnaryOp_f (f32, Ceil,       ceilf);         d_m3UnaryOp_f (f64, Ceil,       ceil);
-d_m3UnaryOp_f (f32, Floor,      floorf);        d_m3UnaryOp_f (f64, Floor,      floor);
-d_m3UnaryOp_f (f32, Trunc,      truncf);        d_m3UnaryOp_f (f64, Trunc,      trunc);
+// w4native: rounding a NaN must give a quiet NaN; libm may return a
+// signaling NaN unchanged. x + x quiets it and keeps the payload.
+static inline f32 m3_ceilf  (f32 x) { return x != x ? x + x : ceilf (x); }
+static inline f64 m3_ceil   (f64 x) { return x != x ? x + x : ceil (x); }
+static inline f32 m3_floorf (f32 x) { return x != x ? x + x : floorf (x); }
+static inline f64 m3_floor  (f64 x) { return x != x ? x + x : floor (x); }
+static inline f32 m3_truncf (f32 x) { return x != x ? x + x : truncf (x); }
+static inline f64 m3_trunc  (f64 x) { return x != x ? x + x : trunc (x); }
+static inline f32 m3_rintf  (f32 x) { return x != x ? x + x : rintf (x); }
+static inline f64 m3_rint   (f64 x) { return x != x ? x + x : rint (x); }
+
+d_m3UnaryOp_f (f32, Ceil,       m3_ceilf);      d_m3UnaryOp_f (f64, Ceil,       m3_ceil);
+d_m3UnaryOp_f (f32, Floor,      m3_floorf);     d_m3UnaryOp_f (f64, Floor,      m3_floor);
+d_m3UnaryOp_f (f32, Trunc,      m3_truncf);     d_m3UnaryOp_f (f64, Trunc,      m3_trunc);
 d_m3UnaryOp_f (f32, Sqrt,       sqrtf);         d_m3UnaryOp_f (f64, Sqrt,       sqrt);
-d_m3UnaryOp_f (f32, Nearest,    rintf);         d_m3UnaryOp_f (f64, Nearest,    rint);
+d_m3UnaryOp_f (f32, Nearest,    m3_rintf);      d_m3UnaryOp_f (f64, Nearest,    m3_rint);
 d_m3UnaryOp_f (f32, Negate,     -);             d_m3UnaryOp_f (f64, Negate,     -);
 #endif
 
@@ -356,7 +379,7 @@ d_m3UnaryOp_i (i64, Extend32_s, OP_EXTEND32_S_I64)
 #define d_m3TruncMacro(DEST, SRC, TYPE, NAME, FROM, OP, ...)   \
 d_m3Op(TYPE##_##NAME##_##FROM##_r_r)                \
 {                                                   \
-    OP((DEST), (FROM) SRC, ##__VA_ARGS__);          \
+    OP((DEST), d_regRead (FROM, SRC), ##__VA_ARGS__);   \
     nextOp ();                                      \
 }                                                   \
 d_m3Op(TYPE##_##NAME##_##FROM##_r_s)                \
@@ -368,7 +391,7 @@ d_m3Op(TYPE##_##NAME##_##FROM##_r_s)                \
 d_m3Op(TYPE##_##NAME##_##FROM##_s_r)                \
 {                                                   \
     TYPE * dest = slot_ptr (TYPE);                  \
-    OP((* dest), (FROM) SRC, ##__VA_ARGS__);        \
+    OP((* dest), d_regRead (FROM, SRC), ##__VA_ARGS__); \
     nextOp ();                                      \
 }                                                   \
 d_m3Op(TYPE##_##NAME##_##FROM##_s_s)                \
@@ -404,14 +427,14 @@ d_m3TruncMacro(_r0, _fp0, u64, TruncSat, f64, OP_U64_TRUNC_SAT_F64)
 #define d_m3TypeModifyOp(REG_TO, REG_FROM, TO, NAME, FROM)  \
 d_m3Op(TO##_##NAME##_##FROM##_r)                            \
 {                                                           \
-    REG_TO = (TO) ((FROM) REG_FROM);                        \
+    d_regWrite (REG_TO, (TO) d_regRead (FROM, REG_FROM));   \
     nextOp ();                                              \
 }                                                           \
                                                             \
 d_m3Op(TO##_##NAME##_##FROM##_s)                            \
 {                                                           \
     FROM from = slot (FROM);                                \
-    REG_TO = (TO) (from);                                   \
+    d_regWrite (REG_TO, (TO) (from));                       \
     nextOp ();                                              \
 }
 
@@ -428,20 +451,20 @@ d_m3TypeModifyOp (_fp0, _fp0, f64, Promote, f32);
 #define d_m3TypeConvertOp(REG_TO, REG_FROM, TO, NAME, FROM) \
 d_m3Op(TO##_##NAME##_##FROM##_r_r)                          \
 {                                                           \
-    REG_TO = (TO) ((FROM) REG_FROM);                        \
+    d_regWrite (REG_TO, (TO) d_regRead (FROM, REG_FROM));   \
     nextOp ();                                              \
 }                                                           \
                                                             \
 d_m3Op(TO##_##NAME##_##FROM##_s_r)                          \
 {                                                           \
-    slot (TO) = (TO) ((FROM) REG_FROM);                     \
+    slot (TO) = (TO) d_regRead (FROM, REG_FROM);            \
     nextOp ();                                              \
 }                                                           \
                                                             \
 d_m3Op(TO##_##NAME##_##FROM##_r_s)                          \
 {                                                           \
     FROM from = slot (FROM);                                \
-    REG_TO = (TO) (from);                                   \
+    d_regWrite (REG_TO, (TO) (from));                       \
     nextOp ();                                              \
 }                                                           \
                                                             \
@@ -469,8 +492,8 @@ d_m3TypeConvertOp (_fp0, _r0, f32, Convert, u64);
 d_m3Op(TO##_Reinterpret_##FROM##_r_r)                       \
 {                                                           \
     union { FROM c; TO t; } u;                              \
-    u.c = (FROM) SRC;                                       \
-    REG = u.t;                                              \
+    u.c = d_regRead (FROM, SRC);                            \
+    d_regWrite (REG, u.t);                                  \
     nextOp ();                                              \
 }                                                           \
                                                             \
@@ -478,14 +501,14 @@ d_m3Op(TO##_Reinterpret_##FROM##_r_s)                       \
 {                                                           \
     union { FROM c; TO t; } u;                              \
     u.c = slot (FROM);                                      \
-    REG = u.t;                                              \
+    d_regWrite (REG, u.t);                                  \
     nextOp ();                                              \
 }                                                           \
                                                             \
 d_m3Op(TO##_Reinterpret_##FROM##_s_r)                       \
 {                                                           \
     union { FROM c; TO t; } u;                              \
-    u.c = (FROM) SRC;                                       \
+    u.c = d_regRead (FROM, SRC);                            \
     slot (TO) = u.t;                                        \
     nextOp ();                                              \
 }                                                           \
@@ -568,10 +591,33 @@ d_m3Op  (Call)
 }
 
 
+// w4native: the whole body of an imported function that is linked to a
+// function of another module instance (m3_LinkWasmFunction): run it with that
+// module's memory. The caller reloads its own memory after the call.
+d_m3Op  (CallForeign)
+{
+    IM3Function target          = immediate (IM3Function);
+
+    m3ret_t r = m3Err_none;
+    if (M3_UNLIKELY(not target->compiled))
+        r = CompileFunction (target);
+
+    if (M3_LIKELY(not r))
+    {
+# if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
+        r = Call (target->compiled, _sp, target->module->memory->mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
+# else
+        r = Call (target->compiled, _sp, target->module->memory->mallocated, d_m3OpDefaultArgs);
+# endif
+    }
+    return r;
+}
+
+
 d_m3Op  (CallIndirect)
 {
     u32 tableIndex              = slot (u32);
-    IM3Module module            = immediate (IM3Module);
+    IM3Table table              = immediate (IM3Table);         // w4native: any table
     IM3FuncType type            = immediate (IM3FuncType);
     i32 stackOffset             = immediate (i32);
     IM3Memory memory            = m3MemInfo (_mem);
@@ -580,13 +626,14 @@ d_m3Op  (CallIndirect)
 
     m3ret_t r = m3Err_none;
 
-    if (M3_LIKELY(tableIndex < module->table0Size))
+    if (M3_LIKELY(tableIndex < table->size))
     {
-        IM3Function function = module->table0 [tableIndex];
+        IM3Function function = (IM3Function) (uintptr_t) table->elements [tableIndex];
 
         if (M3_LIKELY(function))
         {
-            if (M3_LIKELY(type == function->funcType))
+            // w4native: function types of other modules are equal by structure
+            if (M3_LIKELY(type == function->funcType or AreFuncTypesEqual (type, function->funcType)))
             {
                 if (M3_UNLIKELY(not function->compiled))
                     r = CompileFunction (function);
@@ -594,10 +641,12 @@ d_m3Op  (CallIndirect)
                 if (M3_LIKELY(not r))
                 {
 
+                    // w4native: the callee may belong to another module instance
+                    void * calleeMem = function->module->memory->mallocated;
 # if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
-                    r = Call (function->compiled, sp, _mem, d_m3OpDefaultArgs, d_m3BaseCstr);
+                    r = Call (function->compiled, sp, calleeMem, d_m3OpDefaultArgs, d_m3BaseCstr);
 # else
-                    r = Call (function->compiled, sp, _mem, d_m3OpDefaultArgs);
+                    r = Call (function->compiled, sp, calleeMem, d_m3OpDefaultArgs);
 # endif
 
                     _mem = memory->mallocated;
@@ -709,7 +758,7 @@ d_m3Op  (MemSize)
 d_m3Op  (MemGrow)
 {
     IM3Runtime runtime          = m3MemRuntime(_mem);
-    IM3Memory memory            = & runtime->memory;
+    IM3Memory memory            = m3MemInfo (_mem);   // w4native: this module's memory
 
     i32 numPagesToGrow = _r0;
     if (numPagesToGrow >= 0) {
@@ -719,7 +768,7 @@ d_m3Op  (MemGrow)
         {
             u32 requiredPages = memory->numPages + numPagesToGrow;
 
-            M3Result r = ResizeMemory (runtime, requiredPages);
+            M3Result r = ResizeMemoryOf (memory, runtime, requiredPages);
             if (r)
                 _r0 = -1;
 
@@ -770,6 +819,137 @@ d_m3Op  (MemFill)
         nextOp ();
     }
     else d_outOfBoundsMemOp (destination, size);
+}
+
+
+// w4native: tables, element and data segments (WebAssembly 2.0). Counts are
+// in _r0; other operands in slots. Bounds are checked before anything is
+// written.
+
+d_m3Op  (TableGet)
+{
+    IM3Table table = immediate (IM3Table);
+    u32 index = (u32) _r0;
+    if (M3_UNLIKELY(index >= table->size))
+        return m3Err_trapOutOfBoundsTableAccess;
+    _r0 = (i64) table->elements [index];
+    nextOp ();
+}
+
+d_m3Op  (TableSet)
+{
+    IM3Table table = immediate (IM3Table);
+    u64 value = (u64) _r0;
+    u32 index = slot (u32);
+    if (M3_UNLIKELY(index >= table->size))
+        return m3Err_trapOutOfBoundsTableAccess;
+    table->elements [index] = value;
+    nextOp ();
+}
+
+d_m3Op  (TableSize)
+{
+    IM3Table table = immediate (IM3Table);
+    _r0 = table->size;
+    nextOp ();
+}
+
+d_m3Op  (TableGrow)
+{
+    IM3Table table = immediate (IM3Table);
+    u32 delta = (u32) _r0;
+    u64 value = slot (u64);
+    u32 oldSize = table->size;
+    u64 newSize = (u64) oldSize + delta;
+
+    if (newSize > (table->hasMax ? table->maxSize : 0xffffffffu) or newSize > d_m3MaxSaneTableSize)
+    {
+        _r0 = -1;
+    }
+    else
+    {
+        if (delta)
+        {
+            u64 * grown = m3_ReallocArray (u64, table->elements, newSize ? newSize : 1, oldSize ? oldSize : 1);
+            if (not grown)
+            {
+                _r0 = -1;
+                nextOp ();
+            }
+            table->elements = grown;
+            for (u64 i = oldSize; i < newSize; ++i)
+                table->elements [i] = value;
+            table->size = (u32) newSize;
+        }
+        _r0 = oldSize;
+    }
+    nextOp ();
+}
+
+d_m3Op  (TableFill)
+{
+    IM3Table table = immediate (IM3Table);
+    u32 count = (u32) _r0;
+    u64 value = slot (u64);
+    u32 start = slot (u32);
+    if (M3_UNLIKELY((u64) start + count > table->size))
+        return m3Err_trapOutOfBoundsTableAccess;
+    for (u32 i = 0; i < count; ++i)
+        table->elements [start + i] = value;
+    nextOp ();
+}
+
+d_m3Op  (TableCopy)
+{
+    IM3Table destination = immediate (IM3Table);
+    IM3Table source = immediate (IM3Table);
+    u32 count = (u32) _r0;
+    u32 from = slot (u32);
+    u32 to = slot (u32);
+    if (M3_UNLIKELY((u64) from + count > source->size or (u64) to + count > destination->size))
+        return m3Err_trapOutOfBoundsTableAccess;
+    memmove (destination->elements + to, source->elements + from, (size_t) count * sizeof (u64));
+    nextOp ();
+}
+
+d_m3Op  (TableInit)
+{
+    IM3Table table = immediate (IM3Table);
+    M3ElementSegment * segment = immediate (M3ElementSegment *);
+    u32 count = (u32) _r0;
+    u32 from = slot (u32);
+    u32 to = slot (u32);
+    if (M3_UNLIKELY((u64) from + count > segment->numRefs or (u64) to + count > table->size))
+        return m3Err_trapOutOfBoundsTableAccess;
+    memcpy (table->elements + to, segment->refs + from, (size_t) count * sizeof (u64));
+    nextOp ();
+}
+
+d_m3Op  (ElemDrop)
+{
+    M3ElementSegment * segment = immediate (M3ElementSegment *);
+    segment->numRefs = 0;
+    nextOp ();
+}
+
+d_m3Op  (MemInit)
+{
+    M3DataSegment * segment = immediate (M3DataSegment *);
+    u32 count = (u32) _r0;
+    u32 from = slot (u32);
+    u32 to = slot (u32);
+    u32 available = segment->dropped ? 0 : segment->size;
+    if (M3_UNLIKELY((u64) from + count > available or (u64) to + count > _mem->length))
+        return m3Err_trapOutOfBoundsMemoryAccess;
+    memcpy (m3MemData (_mem) + to, segment->data + from, count);
+    nextOp ();
+}
+
+d_m3Op  (DataDrop)
+{
+    M3DataSegment * segment = immediate (M3DataSegment *);
+    segment->dropped = true;
+    nextOp ();
 }
 
 
@@ -951,13 +1131,13 @@ d_m3Op  (BranchTable)
 #define d_m3SetRegisterSetSlot(TYPE, REG) \
 d_m3Op  (SetRegister_##TYPE)            \
 {                                       \
-    REG = slot (TYPE);                  \
+    d_regWrite (REG, slot (TYPE));      \
     nextOp ();                          \
 }                                       \
                                         \
 d_m3Op (SetSlot_##TYPE)                 \
 {                                       \
-    slot (TYPE) = (TYPE) REG;           \
+    slot (TYPE) = d_regRead (TYPE, REG);\
     nextOp ();                          \
 }                                       \
                                         \
@@ -967,7 +1147,7 @@ d_m3Op (PreserveSetSlot_##TYPE)         \
     TYPE * preserve  = slot_ptr (TYPE); \
                                         \
     * preserve = * stack;               \
-    * stack = (TYPE) REG;               \
+    * stack = d_regRead (TYPE, REG);    \
                                         \
     nextOp ();                          \
 }
@@ -1067,7 +1247,7 @@ d_m3Op  (Select_##TYPE##_rss)                   \
     TYPE operand2 = slot (TYPE);                \
     TYPE operand1 = slot (TYPE);                \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }                                               \
@@ -1076,10 +1256,10 @@ d_m3Op  (Select_##TYPE##_srs)                   \
 {                                               \
     i32 condition = slot (i32);                 \
                                                 \
-    TYPE operand2 = (TYPE) REG;                 \
+    TYPE operand2 = d_regRead (TYPE, REG);      \
     TYPE operand1 = slot (TYPE);                \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }                                               \
@@ -1089,9 +1269,9 @@ d_m3Op  (Select_##TYPE##_ssr)                   \
     i32 condition = slot (i32);                 \
                                                 \
     TYPE operand2 = slot (TYPE);                \
-    TYPE operand1 = (TYPE) REG;                 \
+    TYPE operand1 = d_regRead (TYPE, REG);      \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }                                               \
@@ -1103,7 +1283,7 @@ d_m3Op  (Select_##TYPE##_sss)                   \
     TYPE operand2 = slot (TYPE);                \
     TYPE operand1 = slot (TYPE);                \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }
@@ -1121,7 +1301,7 @@ d_m3Op  (Select_##TYPE##_##LABEL##ss)           \
     TYPE operand2 = slot (TYPE);                \
     TYPE operand1 = slot (TYPE);                \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }                                               \
@@ -1130,10 +1310,10 @@ d_m3Op  (Select_##TYPE##_##LABEL##rs)           \
 {                                               \
     i32 condition = (i32) SELECTOR;             \
                                                 \
-    TYPE operand2 = (TYPE) REG;                 \
+    TYPE operand2 = d_regRead (TYPE, REG);      \
     TYPE operand1 = slot (TYPE);                \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }                                               \
@@ -1143,9 +1323,9 @@ d_m3Op  (Select_##TYPE##_##LABEL##sr)           \
     i32 condition = (i32) SELECTOR;             \
                                                 \
     TYPE operand2 = slot (TYPE);                \
-    TYPE operand1 = (TYPE) REG;                 \
+    TYPE operand1 = d_regRead (TYPE, REG);      \
                                                 \
-    REG = (condition) ? operand1 : operand2;    \
+    d_regWrite (REG, (condition) ? operand1 : operand2);    \
                                                 \
     nextOp ();                                  \
 }
@@ -1301,7 +1481,7 @@ d_m3Op  (SetGlobal_s64)
 d_m3Op  (SetGlobal_f32)
 {
     f32 * global = immediate (f32 *);
-    * global = _fp0;
+    * global = d_regRead (f32, _fp0);
 
     nextOp ();
 }
@@ -1341,7 +1521,7 @@ d_m3Op(DEST_TYPE##_Load_##SRC_TYPE##_r)                 \
             SRC_TYPE value;                             \
             memcpy(&value, src8, sizeof(value));        \
             M3_BSWAP_##SRC_TYPE(value);                 \
-            REG = (DEST_TYPE)value;                     \
+            d_regWrite (REG, (DEST_TYPE)value);         \
             d_m3TraceLoad(DEST_TYPE, operand, REG);     \
         }                                               \
         nextOp ();                                      \
@@ -1362,7 +1542,7 @@ d_m3Op(DEST_TYPE##_Load_##SRC_TYPE##_s)                 \
             SRC_TYPE value;                             \
             memcpy(&value, src8, sizeof(value));        \
             M3_BSWAP_##SRC_TYPE(value);                 \
-            REG = (DEST_TYPE)value;                     \
+            d_regWrite (REG, (DEST_TYPE)value);         \
             d_m3TraceLoad(DEST_TYPE, operand, REG);     \
         }                                               \
         nextOp ();                                      \
@@ -1408,7 +1588,7 @@ d_m3Op  (SRC_TYPE##_Store_##DEST_TYPE##_rs)             \
         {                                               \
             d_m3TraceStore(SRC_TYPE, operand, REG);     \
             u8* mem8 = m3MemData(_mem) + operand;       \
-            DEST_TYPE val = (DEST_TYPE) REG;            \
+            DEST_TYPE val = d_regRead (DEST_TYPE, REG); \
             M3_BSWAP_##DEST_TYPE(val);                  \
             memcpy(mem8, &val, sizeof(val));            \
         }                                               \
@@ -1473,7 +1653,7 @@ d_m3Op  (TYPE##_Store_##TYPE##_rr)                      \
         {                                               \
             d_m3TraceStore(TYPE, operand, REG);         \
             u8* mem8 = m3MemData(_mem) + operand;       \
-            TYPE val = (TYPE) REG;                      \
+            TYPE val = d_regRead (TYPE, REG);           \
             M3_BSWAP_##TYPE(val);                       \
             memcpy(mem8, &val, sizeof(val));            \
         }                                               \

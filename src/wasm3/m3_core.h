@@ -134,6 +134,7 @@ typedef struct M3MemoryHeader
     IM3Runtime      runtime;
     void *          maxStack;
     size_t          length;
+    struct M3Memory * memory;   // w4native: the memory this block belongs to (memories are per module instance)
 }
 M3MemoryHeader;
 
@@ -178,8 +179,8 @@ M3CodePageHeader;
 #define d_externalKind_memory               2
 #define d_externalKind_global               3
 
-static const char * const c_waTypes []          = { "nil", "i32", "i64", "f32", "f64", "unknown" };
-static const char * const c_waCompactTypes []   = { "_", "i", "I", "f", "F", "?" };
+static const char * const c_waTypes []          = { "nil", "i32", "i64", "f32", "f64", "v128", "funcref", "externref", "unknown" };
+static const char * const c_waCompactTypes []   = { "_", "i", "I", "f", "F", "V", "r", "e", "?" };
 
 
 # if d_m3VerboseErrorMessages
@@ -273,6 +274,9 @@ static inline void * m3_Realloc (ccstr_t name, void * i_ptr, size_t i_newSize, s
 M3Result    NormalizeType           (u8 * o_type, i8 i_convolutedWasmType);
 
 bool        IsIntType               (u8 i_wasmType);
+bool        IsRefType               (u8 i_wasmType);    // w4native
+u8          StackTypeOf             (u8 i_wasmType);    // w4native: refs are i64 on the compile stack
+M3Result    ReadRefType             (u8 * o_type, bytes_t * io_bytes, cbytes_t i_end);  // w4native: 0x70 / 0x6f
 bool        IsFpType                (u8 i_wasmType);
 bool        Is64BitType             (u8 i_m3Type);
 u32         SizeOfType              (u8 i_m3Type);

@@ -36,6 +36,8 @@ struct M3Runtime;       typedef struct M3Runtime *      IM3Runtime;
 struct M3Module;        typedef struct M3Module *       IM3Module;
 struct M3Function;      typedef struct M3Function *     IM3Function;
 struct M3Global;        typedef struct M3Global *       IM3Global;
+struct M3Memory;        // w4native: module memories (m3_LinkMemory)
+struct M3Table;         // w4native: tables (m3_LinkTable)
 
 typedef struct M3ErrorInfo
 {
@@ -86,6 +88,11 @@ typedef enum M3ValueType
     // SIMD op executes; without this slot wasm3 rejects every such
     // module before it ever sees a function body.
     c_m3Type_v128   = 5,
+
+    // w4native: reference types (WebAssembly 2.0). Values are pointer-sized:
+    // an IM3Function for funcref, a host value for externref, 0 for null.
+    c_m3Type_funcref    = 6,
+    c_m3Type_externref  = 7,
 
     c_m3Type_unknown
 } M3ValueType;
@@ -157,6 +164,8 @@ d_m3ErrorConst  (tooManyArgsRets,               "too many arguments or return va
 // link errors
 d_m3ErrorConst  (moduleNotLinked,               "attempting to use module that is not loaded")
 d_m3ErrorConst  (moduleAlreadyLinked,           "attempting to bind module to multiple runtimes")
+d_m3ErrorConst  (importTypeMismatch,            "incompatible import type")      // w4native
+d_m3ErrorConst  (memoryLookupFailed,            "memory import not found")       // w4native
 d_m3ErrorConst  (functionLookupFailed,          "function lookup failed")
 d_m3ErrorConst  (functionImportMissing,         "missing imported function")
 
@@ -192,6 +201,7 @@ d_m3ErrorConst  (trapIntegerConversion,         "[trap] invalid conversion to in
 d_m3ErrorConst  (trapIndirectCallTypeMismatch,  "[trap] indirect call type mismatch")
 d_m3ErrorConst  (trapTableIndexOutOfRange,      "[trap] undefined element")
 d_m3ErrorConst  (trapTableElementIsNull,        "[trap] null table element")
+d_m3ErrorConst  (trapOutOfBoundsTableAccess,    "[trap] out of bounds table access")     // w4native
 d_m3ErrorConst  (trapExit,                      "[trap] program called exit")
 d_m3ErrorConst  (trapAbort,                     "[trap] program called abort")
 d_m3ErrorConst  (trapUnreachable,               "[trap] unreachable executed")
@@ -276,6 +286,14 @@ d_m3ErrorConst  (trapStackOverflow,             "[trap] stack overflow")
                                                      const char * const     i_signature,
                                                      M3RawCall              i_function,
                                                      const void *           i_userdata);
+
+    // w4native: linking module instances (see m3_bind.c)
+    M3Result            m3_LinkWasmFunction         (IM3Module io_module, const char * i_moduleName, const char * i_fieldName, IM3Function i_target);
+    M3Result            m3_LinkMemory               (IM3Module io_module, struct M3Memory * i_memory);
+    M3Result            m3_LinkGlobal               (IM3Global io_import, IM3Global i_target);
+    struct M3Memory *   m3_GetModuleMemory          (IM3Module i_module);
+    M3Result            m3_LinkTable                (IM3Module io_module, uint32_t i_tableIndex, struct M3Table * i_table);
+    struct M3Table *    m3_GetModuleTable           (IM3Module i_module, uint32_t i_tableIndex);
 
     const char*         m3_GetModuleName            (IM3Module i_module);
     void                m3_SetModuleName            (IM3Module i_module, const char* name);

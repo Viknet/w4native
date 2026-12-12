@@ -200,6 +200,7 @@ M3Result    CompileBlockStatements      (IM3Compilation io);
 M3Result    CompileFunction             (IM3Function io_function);
 
 M3Result    CompileRawFunction          (IM3Module io_module, IM3Function io_function, const void * i_function, const void * i_userdata);
+M3Result    CompileForeignFunction      (IM3Module io_module, IM3Function io_function, IM3Function i_target);
 
 d_m3EndExternC
 

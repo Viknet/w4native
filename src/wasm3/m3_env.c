@@ -23,7 +23,7 @@ IM3Environment  m3_NewEnvironment  ()
         _try
         {
             // create FuncTypes for all simple block return ValueTypes
-            for (u8 t = c_m3Type_none; t <= c_m3Type_f64; t++)
+            for (u8 t = c_m3Type_none; t <= c_m3Type_externref; t++)     // w4native: also v128 and the reference types
             {
                 IM3FuncType ftype;
 _               (AllocFuncType (& ftype, 1));
@@ -34,7 +34,6 @@ _               (AllocFuncType (& ftype, 1));
 
                 Environment_AddFuncType (env, & ftype);
 
-                d_m3Assert (t < 5);
                 env->retFuncTypes [t] = ftype;
             }
         }
@@ -334,43 +333,59 @@ M3Result  EvaluateExpression  (IM3Module i_module, void * o_expressed, u8 i_type
 
 M3Result  InitMemory  (IM3Runtime io_runtime, IM3Module i_module)
 {
-    M3Result result = m3Err_none;                                     //d_m3Assert (not io_runtime->memory.wasmPages);
+    M3Result result = m3Err_none;
 
-    if (not i_module->memoryImported)
+    // w4native: a memory per module instance.
+    if (i_module->memoryLink)                       // imported from another module
     {
+        i_module->memory = i_module->memoryLink;
+    }
+    else if (i_module->memoryImported)              // provided by the host: the runtime's memory
+    {
+        i_module->memory = & io_runtime->memory;
+    }
+    else
+    {
+        IM3Memory memory = & io_runtime->memory;
+        if (memory->mallocated)                     // already taken: this module gets its own
+        {
+            memory = m3_AllocStruct (M3Memory);
+            _throwifnull (memory);
+            i_module->memoryOwned = true;
+        }
+        i_module->memory = memory;
+
         u32 maxPages = i_module->memoryInfo.maxPages;
         u32 pageSize = i_module->memoryInfo.pageSize;
-        io_runtime->memory.maxPages = maxPages ? maxPages : 65536;
-        io_runtime->memory.pageSize = pageSize ? pageSize : d_m3DefaultMemPageSize;
+        memory->hasMax = i_module->memoryInfo.hasMax;
+        memory->maxPages = memory->hasMax ? maxPages : 65536;
+        memory->pageSize = pageSize ? pageSize : d_m3DefaultMemPageSize;
 
-        result = ResizeMemory (io_runtime, i_module->memoryInfo.initPages);
+        result = ResizeMemoryOf (memory, io_runtime, i_module->memoryInfo.initPages);
     }
 
-    return result;
+    _catch: return result;
 }
 
 
+// w4native: memories belong to module instances; ResizeMemory keeps
+// resizing the runtime's own memory (the host's, e.g. WASM-4's).
 M3Result  ResizeMemory  (IM3Runtime io_runtime, u32 i_numPages)
+{
+    return ResizeMemoryOf (& io_runtime->memory, io_runtime, i_numPages);
+}
+
+
+M3Result  ResizeMemoryOf  (IM3Memory memory, IM3Runtime io_runtime, u32 i_numPages)
 {
     M3Result result = m3Err_none;
 
     u32 numPagesToAlloc = i_numPages;
 
-    M3Memory * memory = & io_runtime->memory;
-
-#if 0 // Temporary fix for memory allocation
-    if (memory->mallocated) {
-        memory->numPages = i_numPages;
-        memory->mallocated->end = memory->wasmPages + (memory->numPages * io_runtime->memory.pageSize);
-        return result;
-    }
-
-    i_numPagesToAlloc = 256;
-#endif
-
     if (numPagesToAlloc <= memory->maxPages)
     {
-        size_t numPageBytes = numPagesToAlloc * io_runtime->memory.pageSize;
+        u32 pageSize = memory->pageSize ? memory->pageSize : d_m3DefaultMemPageSize;
+        size_t numPageBytes = (size_t) numPagesToAlloc * pageSize;
 
 #if d_m3MaxLinearMemoryPages > 0
         _throwif("linear memory limitation exceeded", numPagesToAlloc > d_m3MaxLinearMemoryPages);
@@ -383,27 +398,18 @@ M3Result  ResizeMemory  (IM3Runtime io_runtime, u32 i_numPages)
 
         size_t numBytes = numPageBytes + sizeof (M3MemoryHeader);
 
-        size_t numPreviousBytes = memory->numPages * io_runtime->memory.pageSize;
-        if (numPreviousBytes)
-            numPreviousBytes += sizeof (M3MemoryHeader);
+        size_t numPreviousBytes = memory->mallocated ? memory->mallocated->length + sizeof (M3MemoryHeader) : 0;
 
         void* newMem = m3_Realloc ("Wasm Linear Memory", memory->mallocated, numBytes, numPreviousBytes);
         _throwifnull(newMem);
 
         memory->mallocated = (M3MemoryHeader*)newMem;
-
-# if d_m3LogRuntime
-        M3MemoryHeader * oldMallocated = memory->mallocated;
-# endif
-
         memory->numPages = numPagesToAlloc;
 
         memory->mallocated->length =  numPageBytes;
         memory->mallocated->runtime = io_runtime;
-
+        memory->mallocated->memory = memory;
         memory->mallocated->maxStack = (m3slot_t *) io_runtime->stack + io_runtime->numStackSlots;
-
-        m3log (runtime, "resized old: %p; mem: %p; length: %zu; pages: %d", oldMallocated, memory->mallocated, memory->mallocated->length, memory->numPages);
     }
     else result = m3Err_wasmMemoryOverflow;
 
@@ -453,15 +459,20 @@ M3Result  InitGlobals  (IM3Module io_module)
 }
 
 
+// w4native: WebAssembly 2.0 instantiation. Active segments are applied in
+// order; one out of bounds traps, leaving the earlier ones written. Applied
+// segments are dropped; passive ones stay for memory.init.
 M3Result  InitDataSegments  (M3Memory * io_memory, IM3Module io_module)
 {
     M3Result result = m3Err_none;
 
-    _throwif ("unallocated linear memory", !(io_memory->mallocated));
-
     for (u32 i = 0; i < io_module->numDataSegments; ++i)
     {
         M3DataSegment * segment = & io_module->dataSegments [i];
+        if (segment->passive)
+            continue;
+
+        _throwif ("unallocated linear memory", !(io_memory and io_memory->mallocated));
 
         i32 segmentOffset;
         bytes_t start = segment->initExpr;
@@ -469,62 +480,107 @@ _       (EvaluateExpression (io_module, & segmentOffset, c_m3Type_i32, & start, 
 
         m3log (runtime, "loading data segment: %d; size: %d; offset: %d", i, segment->size, segmentOffset);
 
-        if (segmentOffset >= 0 && (size_t)(segmentOffset) + segment->size <= io_memory->mallocated->length)
+        if ((u64) (u32) segmentOffset + segment->size <= io_memory->mallocated->length)
         {
-            u8 * dest = m3MemData (io_memory->mallocated) + segmentOffset;
+            u8 * dest = m3MemData (io_memory->mallocated) + (u32) segmentOffset;
             memcpy (dest, segment->data, segment->size);
-        } else {
-            _throw ("data segment out of bounds");
+            segment->dropped = true;
         }
+        else _throw (m3Err_trapOutOfBoundsMemoryAccess);
     }
 
     _catch: return result;
 }
 
 
+// w4native: tables, own or linked (m3_LinkTable).
+M3Result  InitTables  (IM3Module io_module)
+{
+    M3Result result = m3Err_none;
+
+    for (u32 i = 0; i < io_module->numTables; ++i)
+    {
+        M3TableInfo * info = & io_module->tables [i];
+        if (info->link)
+        {
+            info->table = info->link;
+            continue;
+        }
+
+        _throwif ("table too large", info->initSize > d_m3MaxSaneTableSize);
+        IM3Table table = m3_AllocStruct (M3Table);
+        _throwifnull (table);
+        table->elementType = info->elementType;
+        table->size = info->initSize;
+        table->hasMax = info->hasMax;
+        table->maxSize = info->maxSize;
+        table->elements = m3_AllocArray (u64, info->initSize ? info->initSize : 1);
+        if (not table->elements)
+        {
+            m3_Free (table);
+            _throw (m3Err_mallocFailed);
+        }
+        info->table = table;
+        info->owned = true;
+    }
+
+    _catch: return result;
+}
+
+
+// w4native: element segments in all forms. Every segment's items are
+// evaluated first; then active segments are copied into their tables in
+// order (trapping like table.init), and active and declarative ones dropped.
 M3Result  InitElements  (IM3Module io_module)
 {
     M3Result result = m3Err_none;
 
-    bytes_t bytes = io_module->elementSection;
-    cbytes_t end = io_module->elementSectionEnd;
+    for (u32 i = 0; i < io_module->numElementSegments; ++i)
+    {
+        M3ElementSegment * seg = & io_module->elementSegments [i];
+        bytes_t bytes = seg->items;
+
+        seg->refs = m3_AllocArray (u64, seg->count ? seg->count : 1);
+        _throwifnull (seg->refs);
+
+        for (u32 e = 0; e < seg->count; ++e)
+        {
+            u64 ref = 0;
+            if (seg->usesExpressions)
+            {
+_               (EvaluateExpression (io_module, & ref, seg->elementType, & bytes, io_module->wasmEnd));
+            }
+            else
+            {
+                u32 functionIndex;
+_               (ReadLEB_u32 (& functionIndex, & bytes, io_module->wasmEnd));
+                _throwif ("function index out of range", functionIndex >= io_module->numFunctions);
+                ref = (u64) (uintptr_t) & io_module->functions [functionIndex];
+            }
+            seg->refs [e] = ref;
+        }
+        seg->numRefs = seg->count;
+    }
 
     for (u32 i = 0; i < io_module->numElementSegments; ++i)
     {
-        u32 index;
-_       (ReadLEB_u32 (& index, & bytes, end));
-
-        if (index == 0)
+        M3ElementSegment * seg = & io_module->elementSegments [i];
+        if (seg->mode == c_m3SegmentActive)
         {
+            _throwif ("table index out of range", seg->tableIndex >= io_module->numTables);
+            IM3Table table = io_module->tables [seg->tableIndex].table;
+
             i32 offset;
-_           (EvaluateExpression (io_module, & offset, c_m3Type_i32, & bytes, end));
-            _throwif ("table underflow", offset < 0);
+            bytes_t start = seg->offsetExpr;
+_           (EvaluateExpression (io_module, & offset, c_m3Type_i32, & start, seg->offsetExpr + seg->offsetExprSize));
 
-            u32 numElements;
-_           (ReadLEB_u32 (& numElements, & bytes, end));
+            if ((u64) (u32) offset + seg->numRefs > table->size)
+                _throw (m3Err_trapOutOfBoundsTableAccess);
 
-            size_t endElement = (size_t) numElements + offset;
-            _throwif ("table overflow", endElement > d_m3MaxSaneTableSize);
-
-            // is there any requirement that elements must be in increasing sequence?
-            // make sure the table isn't shrunk.
-            if (endElement > io_module->table0Size)
-            {
-                io_module->table0 = m3_ReallocArray (IM3Function, io_module->table0, endElement, io_module->table0Size);
-                io_module->table0Size = (u32) endElement;
-            }
-            _throwifnull(io_module->table0);
-
-            for (u32 e = 0; e < numElements; ++e)
-            {
-                u32 functionIndex;
-_               (ReadLEB_u32 (& functionIndex, & bytes, end));
-                _throwif ("function index out of range", functionIndex >= io_module->numFunctions);
-                IM3Function function = & io_module->functions [functionIndex];      d_m3Assert (function); //printf ("table: %s\n", m3_GetFunctionName(function));
-                io_module->table0 [e + offset] = function;
-            }
+            memcpy (table->elements + (u32) offset, seg->refs, seg->numRefs * sizeof (u64));
         }
-        else _throw ("element table index must be zero for MVP");
+        if (seg->mode != c_m3SegmentPassive)
+            seg->numRefs = 0;
     }
 
     _catch: return result;
@@ -576,9 +632,9 @@ _           (CompileFunction (function));
         io_module->startFunction = -1;
 
 # if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
-        result = (M3Result) RunCode (function->compiled, (m3stack_t) runtime->stack, runtime->memory.mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
+        result = (M3Result) RunCode (function->compiled, (m3stack_t) runtime->stack, function->module->memory->mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
 # else
-        result = (M3Result) RunCode (function->compiled, (m3stack_t) runtime->stack, runtime->memory.mallocated, d_m3OpDefaultArgs);
+        result = (M3Result) RunCode (function->compiled, (m3stack_t) runtime->stack, function->module->memory->mallocated, d_m3OpDefaultArgs);
 # endif
 
         if (result)
@@ -602,12 +658,13 @@ M3Result  m3_LoadModule  (IM3Runtime io_runtime, IM3Module io_module)
     }
 
     io_module->runtime = io_runtime;
-    M3Memory * memory = & io_runtime->memory;
 
 _   (InitMemory (io_runtime, io_module));
+    M3Memory * memory = io_module->memory;
+_   (InitTables (io_module));                   // w4native
 _   (InitGlobals (io_module));
+_   (InitElements (io_module));                 // w4native: elements before data (2.0)
 _   (InitDataSegments (memory, io_module));
-_   (InitElements (io_module));
 
     // Start func might use imported functions, which are not liked here yet,
     // so it will be called before a function call is attempted (in m3_FindFunction)
@@ -621,6 +678,15 @@ _   (InitElements (io_module));
     return result; // ok
 
 _catch:
+    // w4native: a trap while applying segments leaves an instance whose
+    // functions may already sit in an imported table (WebAssembly 2.0), so
+    // the module stays in the runtime; other errors undo the load.
+    if (result and strncmp (result, "[trap]", 6) == 0)
+    {
+        io_module->next = io_runtime->modules;
+        io_runtime->modules = io_module;
+        return result;
+    }
     io_module->runtime = NULL;
     return result;
 }
@@ -765,12 +831,13 @@ _           (CompileFunction (function))
 M3Result  m3_GetTableFunction  (IM3Function * o_function, IM3Module i_module, uint32_t i_index)
 {
 _try {
-    if (i_index >= i_module->table0Size)
+    IM3Table table = i_module->numTables ? i_module->tables [0].table : NULL;    // w4native
+    if (not table or i_index >= table->size)
     {
         _throw ("function index out of range");
     }
 
-    IM3Function function = i_module->table0[i_index];
+    IM3Function function = (IM3Function) (uintptr_t) table->elements [i_index];
 
     if (function)
     {
@@ -911,9 +978,9 @@ _   (checkStartFunction(i_function->module))
     }
 
 # if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
-    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), runtime->memory.mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
+    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), i_function->module->memory->mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
 # else
-    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), runtime->memory.mallocated, d_m3OpDefaultArgs);
+    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), i_function->module->memory->mallocated, d_m3OpDefaultArgs);
 # endif
     ReportNativeStackUsage ();
 
@@ -951,6 +1018,8 @@ _   (checkStartFunction(i_function->module))
         switch (d_FuncArgType(ftype, i)) {
         case c_m3Type_i32:  *(i32*)(s) = *(i32*)i_argptrs[i];  s += 8; break;
         case c_m3Type_i64:  *(i64*)(s) = *(i64*)i_argptrs[i];  s += 8; break;
+        case c_m3Type_funcref:                                                  // w4native
+        case c_m3Type_externref: *(u64*)(s) = *(u64*)i_argptrs[i]; s += 8; break;
 # if d_m3HasFloat
         case c_m3Type_f32:  *(f32*)(s) = *(f32*)i_argptrs[i];  s += 8; break;
         case c_m3Type_f64:  *(f64*)(s) = *(f64*)i_argptrs[i];  s += 8; break;
@@ -960,9 +1029,9 @@ _   (checkStartFunction(i_function->module))
     }
 
 # if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
-    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), runtime->memory.mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
+    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), i_function->module->memory->mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
 # else
-    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), runtime->memory.mallocated, d_m3OpDefaultArgs);
+    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), i_function->module->memory->mallocated, d_m3OpDefaultArgs);
 # endif
 
     ReportNativeStackUsage ();
@@ -1010,9 +1079,9 @@ _   (checkStartFunction(i_function->module))
     }
 
 # if (d_m3EnableOpProfiling || d_m3EnableOpTracing)
-    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), runtime->memory.mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
+    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), i_function->module->memory->mallocated, d_m3OpDefaultArgs, d_m3BaseCstr);
 # else
-    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), runtime->memory.mallocated, d_m3OpDefaultArgs);
+    result = (M3Result) RunCode (i_function->compiled, (m3stack_t)(runtime->stack), i_function->module->memory->mallocated, d_m3OpDefaultArgs);
 # endif
     
     ReportNativeStackUsage ();
@@ -1049,6 +1118,8 @@ M3Result  m3_GetResults  (IM3Function i_function, uint32_t i_retc, const void * 
         switch (d_FuncRetType(ftype, i)) {
         case c_m3Type_i32:  *(i32*)o_retptrs[i] = *(i32*)(s); s += 8; break;
         case c_m3Type_i64:  *(i64*)o_retptrs[i] = *(i64*)(s); s += 8; break;
+        case c_m3Type_funcref:                                                  // w4native
+        case c_m3Type_externref: *(u64*)o_retptrs[i] = *(u64*)(s); s += 8; break;
 # if d_m3HasFloat
         case c_m3Type_f32:  *(f32*)o_retptrs[i] = *(f32*)(s); s += 8; break;
         case c_m3Type_f64:  *(f64*)o_retptrs[i] = *(f64*)(s); s += 8; break;

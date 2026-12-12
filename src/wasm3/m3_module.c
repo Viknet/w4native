@@ -32,7 +32,23 @@ void  m3_FreeModule  (IM3Module i_module)
         //m3_Free (i_module->imports);
         m3_Free (i_module->funcTypes);
         m3_Free (i_module->dataSegments);
-        m3_Free (i_module->table0);
+        for (u32 i = 0; i < i_module->numTables; ++i)        // w4native: tables
+        {
+            M3TableInfo * t = & i_module->tables [i];
+            if (t->owned and t->table)
+            {
+                m3_Free (t->table->elements);
+                m3_Free (t->table);
+            }
+            FreeImportInfo (& t->import);
+        }
+        m3_Free (i_module->tables);
+        for (u32 i = 0; i < i_module->numElementSegments; ++i)
+            m3_Free (i_module->elementSegments [i].refs);
+        m3_Free (i_module->elementSegments);
+        for (u32 i = 0; i < i_module->numExports; ++i)
+            m3_Free (i_module->exports [i].name);
+        m3_Free (i_module->exports);
 
         for (u32 i = 0; i < i_module->numGlobals; ++i)
         {
@@ -41,7 +57,12 @@ void  m3_FreeModule  (IM3Module i_module)
         }
         m3_Free (i_module->globals);
         m3_Free (i_module->memoryExportName);
-        m3_Free (i_module->table0ExportName);
+
+        if (i_module->memoryOwned and i_module->memory)     // w4native: a memory of its own
+        {
+            m3_Free (i_module->memory->mallocated);
+            m3_Free (i_module->memory);
+        }
 
         FreeImportInfo(&i_module->memoryImport);
 
