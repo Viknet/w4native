@@ -9,6 +9,10 @@ UINTN StrLen (CONST CHAR16* s) {
     return n;
 }
 
+UINTN StrSize (CONST CHAR16* s) {
+    return (StrLen(s) + 1) * sizeof(CHAR16);
+}
+
 INTN StrCmp (CONST CHAR16* a, CONST CHAR16* b) {
     while (*a && *a == *b) a++, b++;
     return (INTN)*a - (INTN)*b;

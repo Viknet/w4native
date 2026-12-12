@@ -7,7 +7,9 @@
 #                        macOS: w4native.app, universal (arm64 + x86_64), macOS 11+
 #   make headless        w4native-headless (golden hashes, scripted runs)
 #   make test            golden-hash test with the headless runner
-#   make uefi            uefi/W4.efi player (needs clang and lld; any host)
+#   make uefi            build/uefi/W4.efi player and Launcher.efi (needs clang and lld; any host)
+#   make test-uefi       golden-hash test of W4.efi in QEMU/OVMF (needs qemu, ovmf, mtools)
+#   make stick           build/stick (STICK=DIR): files for a bootable FAT32 stick
 #   make install         Linux: PREFIX=/usr/local (bin/, share/w4native/palettes, share/doc/w4native)
 #   make clean
 #
@@ -102,13 +104,14 @@ UEFI_CFLAGS := --target=x86_64-unknown-windows -std=gnu11 $(OPT) $(FP_FLAGS) -ff
 UEFI_LDFLAGS := --target=x86_64-unknown-windows -nostdlib -fuse-ld=lld -Wl,-subsystem:efi_application \
                 -Wl,-entry:_ModuleEntryPoint -Wl,-opt:ref -Wl,-debug:none
 UEFI_APP_SRC := $(wildcard uefi/app/*.c)
+UEFI_LAUNCHER_SRC := $(wildcard uefi/launcher/*.c)
 UEFI_RT_SRC  := $(wildcard uefi/rt/*.c)
 UEFI_LIBC_SRC := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
                  $(wildcard src/libc/musl/*.c) src/libc/uefi/alloc.c src/libc/uefi/sys.c
 UEFI_CORE_SRC := $(CORE_SRC) src/common/bundle.c src/common/hashrun.c src/common/palette.c
 uobj = $(patsubst %.c,$(UEFI_BUILD)/obj/%.o,$(1))
 
-$(call uobj,$(UEFI_APP_SRC) $(UEFI_RT_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
+$(call uobj,$(UEFI_APP_SRC) $(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(UEFI_CC) $(UEFI_CFLAGS) -DW4N_VERSION=\"$(VERSION)\" -Iuefi/app -Isrc/core -Isrc/common -Wall -Wno-unused-parameter -MMD -c $< -o $@
 $(call uobj,$(UEFI_CORE_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
@@ -120,10 +123,12 @@ $(call uobj,$(UEFI_LIBC_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
 
 $(UEFI_BUILD)/W4.efi: $(call uobj,$(UEFI_APP_SRC) $(UEFI_RT_SRC) $(UEFI_CORE_SRC) $(UEFI_LIBC_SRC))
 	$(UEFI_CC) $(UEFI_LDFLAGS) -o $@ $^
+$(UEFI_BUILD)/Launcher.efi: $(call uobj,$(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC) src/libc/string.c)
+	$(UEFI_CC) $(UEFI_LDFLAGS) -o $@ $^
 
 # --- targets -----------------------------------------------------------------
-.PHONY: all player headless uefi test install clean
-uefi: $(UEFI_BUILD)/W4.efi
+.PHONY: all player headless uefi test test-uefi stick install clean
+uefi: $(UEFI_BUILD)/W4.efi $(UEFI_BUILD)/Launcher.efi
 all: player headless
 headless: $(BUILD)/w4native-headless
 
@@ -157,6 +162,13 @@ endif
 
 test: $(BUILD)/w4native-headless
 	tests/run.sh $<
+
+test-uefi: $(UEFI_BUILD)/W4.efi
+	tests/run-uefi.sh $<
+
+STICK ?= build/stick
+stick: uefi
+	scripts/make-stick.sh $(STICK)
 
 clean:
 	rm -rf build

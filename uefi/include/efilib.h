@@ -30,6 +30,7 @@ BOOLEAN CompareGuid (CONST EFI_GUID* A, CONST EFI_GUID* B);
 
 // --- strings (rt/string.c) ----------------------------------------------------------
 UINTN      StrLen (CONST CHAR16* String);
+UINTN      StrSize (CONST CHAR16* String);   // bytes, with the terminating NUL
 INTN       StrCmp (CONST CHAR16* A, CONST CHAR16* B);
 INTN       StrnCmp (CONST CHAR16* A, CONST CHAR16* B, UINTN Length);
 EFI_STATUS StrCpyS (CHAR16* Destination, UINTN DestMax, CONST CHAR16* Source);

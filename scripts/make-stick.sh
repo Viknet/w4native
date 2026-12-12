@@ -4,39 +4,35 @@
 # folder. Nothing is written to any device: copy the folder's contents to the
 # root of a FAT32-formatted stick yourself.
 #
-#   scripts/make-stick.sh DIR [--shell] [CART.wasm|CARTS_DIR ...]
+#   scripts/make-stick.sh DIR [--direct] [CART.wasm|CARTS_DIR ...]
 #
 #   DIR       output folder (created; existing files with the same names are replaced)
-#   --shell   boot the UEFI Shell, which runs W4.efi from startup.nsh (5 s to
-#             interrupt; handy for -info and other options). Default: W4.efi
-#             itself is \EFI\BOOT\BOOTX64.EFI.
+#   --direct  W4.efi itself is \EFI\BOOT\BOOTX64.EFI (straight to the cart list).
+#             Default: the launcher boots, with W4.efi in the root.
 #   carts     copied to \carts\ (default: tests/carts)
 #
-# Uses the RELEASE build (scripts/build-uefi.sh -b RELEASE) if present, else DEBUG.
+# Needs make uefi first.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[[ $# -ge 1 ]] || { sed -n '3,15p' "$0"; exit 1; }
+[[ $# -ge 1 ]] || { sed -n '3,14p' "$0"; exit 1; }
 OUT=$1; shift
-SHELL_BOOT=0
+DIRECT=0
 CARTS=()
 for a in "$@"; do
-  if [[ $a == --shell ]]; then SHELL_BOOT=1; else CARTS+=("$a"); fi
+  if [[ $a == --direct ]]; then DIRECT=1; else CARTS+=("$a"); fi
 done
 [[ ${#CARTS[@]} -gt 0 ]] || CARTS=("$ROOT/tests/carts")
 
-EFI="$ROOT/build-uefi/Build/W4Pkg/RELEASE_GCC/X64/W4.efi"
-[[ -f $EFI ]] || EFI="$ROOT/build-uefi/Build/W4Pkg/DEBUG_GCC/X64/W4.efi"
-[[ -f $EFI ]] || { echo "no W4.efi: run scripts/build-uefi.sh -b RELEASE" >&2; exit 1; }
-SHELL_EFI="$ROOT/build-uefi/Build/Shell/RELEASE_GCC/X64/ShellPkg/Application/Shell/Shell/OUTPUT/Shell.efi"
+EFI="$ROOT/build/uefi/W4.efi"
+LAUNCHER="$ROOT/build/uefi/Launcher.efi"
+[[ -f $EFI && -f $LAUNCHER ]] || { echo "no W4.efi or Launcher.efi: run make uefi" >&2; exit 1; }
 
 mkdir -p "$OUT/EFI/BOOT" "$OUT/carts" "$OUT/w4native/palettes"
-if [[ $SHELL_BOOT -eq 1 ]]; then
-  [[ -f $SHELL_EFI ]] || { echo "no Shell.efi: run scripts/build-uefi.sh shell" >&2; exit 1; }
-  cp "$SHELL_EFI" "$OUT/EFI/BOOT/BOOTX64.EFI"
-  cp "$EFI" "$OUT/W4.efi"
-  printf '@echo -off\r\nfor %%i run (0 9)\r\n  if exist fs%%i:\\W4.efi then\r\n    fs%%i:\r\n    W4.efi\r\n    exit\r\n  endif\r\nendfor\r\n' > "$OUT/startup.nsh"
-else
+if [[ $DIRECT -eq 1 ]]; then
   cp "$EFI" "$OUT/EFI/BOOT/BOOTX64.EFI"
+else
+  cp "$LAUNCHER" "$OUT/EFI/BOOT/BOOTX64.EFI"
+  cp "$EFI" "$OUT/W4.efi"
 fi
 for c in "${CARTS[@]}"; do
   if [[ -d $c ]]; then cp "$c"/*.wasm "$OUT/carts/"; else cp "$c" "$OUT/carts/"; fi
