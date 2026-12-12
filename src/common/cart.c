@@ -1,19 +1,12 @@
 // SPDX-License-Identifier: ISC
 #include "cart.h"
+#include "bundle.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define DISK_EXT    ".disk"
-#define CART_MAGIC  1414676803u   // "CART", upstream cli/lib/bundle.js
-
-// Footer appended by `w4 bundle` (upstream runtimes/native/src/backend/main.c)
-typedef struct {
-    uint32_t magic;
-    char     title[128];
-    uint32_t cartLength;
-} FileFooter;
 
 static char* diskPathFor (const char* path, int trimExt) {
     size_t len = strlen(path);
@@ -53,28 +46,28 @@ static int readAll (FILE* f, w4n_Cart* cart) {
 }
 
 static int loadBundled (w4n_Cart* cart, const char* self) {
-    FileFooter footer;
+    uint8_t footer[W4N_BUNDLE_FOOTER_SIZE];
+    uint64_t offset;
+    uint32_t length;
     FILE* f = self ? fopen(self, "rb") : NULL;
     if (!f) {
         return -1;
     }
-    if (fseek(f, -(long)sizeof(footer), SEEK_END) != 0 ||
-        fread(&footer, 1, sizeof(footer), f) != sizeof(footer) ||
-        footer.magic != CART_MAGIC || footer.cartLength == 0 || footer.cartLength > W4_CART_MAX) {
+    long size = -1;
+    if (fseek(f, 0, SEEK_END) == 0) size = ftell(f);
+    if (size < (long)sizeof(footer) ||
+        fseek(f, size - (long)sizeof(footer), SEEK_SET) != 0 ||
+        fread(footer, 1, sizeof(footer), f) != sizeof(footer) ||
+        w4n_bundleParse(footer, (uint64_t)size, &offset, &length, cart->title) != 0 ||
+        !(cart->bytes = malloc(length)) ||
+        fseek(f, (long)offset, SEEK_SET) != 0) {
         fclose(f);
         return -1;
     }
-    footer.title[sizeof(footer.title) - 1] = 0;
-    strncpy(cart->title, footer.title, sizeof(cart->title) - 1);
-    cart->bytes = malloc(footer.cartLength);
-    if (!cart->bytes || fseek(f, -(long)(sizeof(footer) + footer.cartLength), SEEK_END) != 0) {
-        fclose(f);
-        return -1;
-    }
-    cart->length = fread(cart->bytes, 1, footer.cartLength, f);
+    cart->length = fread(cart->bytes, 1, length, f);
     fclose(f);
     cart->diskPath = diskPathFor(self, 0);   // <executable>.disk, like upstream
-    return cart->length == footer.cartLength ? 0 : -1;
+    return cart->length == length ? 0 : -1;
 }
 
 int w4n_cartLoad (w4n_Cart* cart, const char* path, const char* self) {

@@ -38,9 +38,11 @@ add_library(w4core STATIC
     ${W4_NATIVE}/src/util.c
     ${W4_NATIVE}/src/backend/wasm_wasm3.c
     ${WASM3_SOURCES}
+    src/common/bundle.c
     src/common/cart.c
+    src/common/hashrun.c
     src/common/palette.c)
-set_source_files_properties(src/common/cart.c src/common/palette.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+set_source_files_properties(src/common/bundle.c src/common/cart.c src/common/hashrun.c src/common/palette.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 target_include_directories(w4core PUBLIC
     ${W4_NATIVE}/src
     ${W4_NATIVE}/vendor/wasm3/source
