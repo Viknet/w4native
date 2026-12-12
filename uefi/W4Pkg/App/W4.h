@@ -415,6 +415,21 @@ UiMessage (
   IN CONST CHAR8  *Text                 // wrapped to the screen; waits for a key
   );
 
+VOID
+UiShow (
+  IN CONST CHAR8  *Title,
+  IN CONST CHAR8  *Text,                // wrapped to the screen; shown once, no wait
+  IN CONST CHAR8  *Footer   OPTIONAL
+  );
+
+//
+// Survey.c - `-info` keyboard survey (before InputInit)
+//
+VOID
+KeyboardSurvey (
+  VOID
+  );
+
 //
 // Play.c
 //

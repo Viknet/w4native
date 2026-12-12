@@ -5,7 +5,8 @@
     firmware driver claims, read raw with UsbAsyncInterruptTransfer: real
     press and release. Players 1-4 in discovery order. D-pad or left stick
     = directions, A/X = button X, B/Y = button Z (as on the desktop);
-    Start or Guide = menu.
+    Start, Back or Guide = menu; LB / RB = load / save state. In menus
+    the pad also gives arrows (repeating), Enter (A/X) and Esc (B/Y).
   - Keyboards: every physical SimpleTextInputEx device. UEFI reports key
     presses and typematic repeats but no releases, so a release is
     inferred when the repeats of a key stop (INPUT.md: 2.5 repeat intervals,

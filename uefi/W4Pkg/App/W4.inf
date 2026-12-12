@@ -21,6 +21,7 @@
   Main.c
   Menu.c
   Play.c
+  Survey.c
   Timing.c
   Video.c
   Wc.c
@@ -46,6 +47,8 @@
 
 [Protocols]
   gEfiAbsolutePointerProtocolGuid
+  gEfiComponentNameProtocolGuid
+  gEfiComponentName2ProtocolGuid
   gEfiEdidActiveProtocolGuid
   gEfiEdidDiscoveredProtocolGuid
   gEfiGraphicsOutputProtocolGuid

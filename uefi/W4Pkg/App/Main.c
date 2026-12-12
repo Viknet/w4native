@@ -245,6 +245,10 @@ RunPlayer (
     VideoExplainMemoryType ();
   }
 
+  if (Info) {
+    KeyboardSurvey ();                   // while the firmware still owns the keyboards
+  }
+
   InputInit (KeyHold);
   PalettesLoad ("vol0:\\w4native\\palettes", Palette);
 

@@ -539,16 +539,17 @@ UiPicker (
 //
 // Message screen: title bar, wrapped text, "press a key".
 //
+// Draws a message screen (title bar, wrapped text, optional footer) and shows it once.
 VOID
-UiMessage (
+UiShow (
   IN CONST CHAR8  *Title,
-  IN CONST CHAR8  *Text
+  IN CONST CHAR8  *Text,
+  IN CONST CHAR8  *Footer   OPTIONAL
   )
 {
   CHAR8        Line[COLS + 1];
   CONST CHAR8  *P;
-  UINTN        N, Row, Frames;
-  INPUT_STATE  In;
+  UINTN        N, Row;
 
   UiTarget (mUiFb);
   UiRect (0, 0, 160, 160, 1, 0);
@@ -568,8 +569,24 @@ UiMessage (
     }
   }
 
-  UiText ("Press a key", 36, 148, 3, 0);
+  if (Footer != NULL) {
+    UiText (Footer, (160 - (INT32)AsciiStrLen (Footer) * 8) / 2, 148, 3, 0);
+  }
+
   UiTarget (NULL);
+  PresentUi (NULL);
+}
+
+VOID
+UiMessage (
+  IN CONST CHAR8  *Title,
+  IN CONST CHAR8  *Text
+  )
+{
+  UINTN        Frames;
+  INPUT_STATE  In;
+
+  UiShow (Title, Text, "Press a key");
   FrameResync ();
   InputFlush ();
   for (Frames = 0; ; Frames++) {
