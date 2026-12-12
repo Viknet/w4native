@@ -22,6 +22,7 @@
 
 STATIC UINT64     mFreq;
 STATIC UINT64     mCalibrated, mTimestampFreq;
+STATIC BOOLEAN    mByTimestamp;
 STATIC UINT64     mTick100ns;
 STATIC UINT64     mGuard;                // spin for the last mGuard ticks
 STATIC EFI_EVENT  mTickEvent;
@@ -75,17 +76,29 @@ TimingInit (
     return;
   }
 
+  // Against gBS->Stall (its accuracy varies: 7 % fast on one GPD boot).
   T0 = AsmReadTsc ();
   gBS->Stall (50000);                    // 50 ms
   mCalibrated = (AsmReadTsc () - T0) * 20;
   mFreq       = mCalibrated;
 
+  // Against the Timestamp protocol's counter when there is one (a TSC alias,
+  // HPET or the ACPI PM timer): its frequency is exact.
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiTimestampProtocolGuid, NULL, (VOID **)&Ts)) &&
-      !EFI_ERROR (Ts->GetProperties (&Props)) && Props.Frequency != 0)
+      !EFI_ERROR (Ts->GetProperties (&Props)) && Props.Frequency >= 1000000)
   {
+    UINT64  S0, S1, T1, Ds;
+
     mTimestampFreq = Props.Frequency;
-    if (mTimestampFreq > mCalibrated - mCalibrated / 100 && mTimestampFreq < mCalibrated + mCalibrated / 100) {
-      mFreq = mTimestampFreq;
+    S0             = Ts->GetTimestamp ();
+    T0             = AsmReadTsc ();
+    gBS->Stall (50000);
+    S1 = Ts->GetTimestamp ();
+    T1 = AsmReadTsc ();
+    Ds = (S1 >= S0) ? S1 - S0 : (Props.EndValue - S0) + S1 + 1;   // wrapped
+    if (Ds > Props.Frequency / 100) {    // at least 10 ms elapsed by its count
+      mFreq = DivU64x64Remainder (MultU64x64 (T1 - T0, Props.Frequency / 1000), Ds, NULL) * 1000;
+      mByTimestamp = TRUE;
     }
   }
 
@@ -110,11 +123,10 @@ TimingDescribe (
   )
 {
   LogPrint (
-    "timing: TSC %ld kHz (calibrated %ld kHz, Timestamp protocol %a%ld kHz), timer tick %ld us, spin guard %ld us%a\n",
+    "timing: TSC %ld kHz (%a; by Stall %ld kHz), timer tick %ld us, spin guard %ld us%a\n",
     mFreq / 1000,
+    mByTimestamp ? "measured against the Timestamp counter" : "measured against Stall, no Timestamp protocol",
     mCalibrated / 1000,
-    mTimestampFreq == 0 ? "absent " : (mFreq == mTimestampFreq ? "" : "disagrees, "),
-    mTimestampFreq / 1000,
     mTick100ns / 10,
     TimingTicksToUs (mGuard),
     CpuIsHypervisor () ? ", running in a hypervisor" : ""

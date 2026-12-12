@@ -56,6 +56,10 @@ player for its carts and is not affiliated with or endorsed by it.
 
 ## 2. wasm3 (MIT)
 
+Used unmodified except `source/m3_compile.c`: the build compiles a copy
+with one fix (an unconditional branch back to a loop with parameters now
+passes the operands), applied by `cmake/PatchWasm3.cmake`.
+
 Individual source files name Steven Massey, Volodymyr Shymanskyy and, in
 `m3_api_uvwasi.c` (compiled, but empty without uvwasi), Colin J. Ihrig.
 

@@ -77,9 +77,12 @@ menus and many games; for action games use a gamepad. Other gamepads
   on the test machine), so W4.efi makes it write-combining with an MTRR,
   else through the page tables (PAT), and writes changed rows with
   `rep movsq`. Without WC it falls back to GOP Blt. Mode, MTRRs and page
-  tables are restored on exit. There is no vsync in UEFI, so some tearing
-  is possible.
-- **Timing:** the TSC, frames every 1/60 s on absolute deadlines: a timer
+  tables are restored on exit. GOP has no vsync and no page flipping, so a
+  tear line can show while a frame is copied; W4.efi keeps it short by
+  writing only the rows that changed. `-info` logs the panel's refresh rate
+  (EDID) and whether the legacy VGA retrace bit follows the display.
+- **Timing:** the TSC, measured against the firmware's Timestamp counter
+  (or `Stall` when there is none), frames every 1/60 s on absolute deadlines: a timer
   event for the coarse wait (1–10 ms firmware ticks), then a spin. The
   firmware watchdog is disarmed.
 - **Saves** are written 1 s after a cart changes its disk, and when

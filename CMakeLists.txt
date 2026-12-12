@@ -31,6 +31,14 @@ if (NOT EXISTS ${W4_NATIVE}/vendor/wasm3/source/wasm3.h)
 endif ()
 
 file(GLOB WASM3_SOURCES ${W4_NATIVE}/vendor/wasm3/source/*.c)
+# m3_compile.c with a fix, see cmake/PatchWasm3.cmake
+set(W3_COMPILE_SRC ${W4_NATIVE}/vendor/wasm3/source/m3_compile.c)
+set(W3_COMPILE_FIXED ${CMAKE_BINARY_DIR}/wasm3/m3_compile.c)
+execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${W3_COMPILE_SRC} -DDST=${W3_COMPILE_FIXED}
+    -P ${CMAKE_SOURCE_DIR}/cmake/PatchWasm3.cmake COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${W3_COMPILE_SRC} ${CMAKE_SOURCE_DIR}/cmake/PatchWasm3.cmake)
+list(REMOVE_ITEM WASM3_SOURCES ${W3_COMPILE_SRC})
+list(APPEND WASM3_SOURCES ${W3_COMPILE_FIXED})
 add_library(w4core STATIC
     ${W4_NATIVE}/src/runtime.c
     ${W4_NATIVE}/src/apu.c
@@ -127,3 +135,4 @@ enable_testing()
 add_test(NAME golden
     COMMAND ${CMAKE_SOURCE_DIR}/tests/run.sh $<TARGET_FILE:w4native-headless>
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(golden PROPERTIES TIMEOUT 300)   # a wasm3 regression hangs instead of failing

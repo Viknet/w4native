@@ -20,6 +20,7 @@
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/EdidActive.h>
 #include <Protocol/EdidDiscovered.h>
+#include <Library/IoLib.h>
 
 #define SRC   160
 #define ROWB  (SRC / 4)                  // bytes per 2bpp source row
@@ -41,7 +42,8 @@ STATIC PRESENT_PATH                  mPath;
 STATIC UINT8                         mWc;           // 0 none, 1 MTRR, 2 PAT
 STATIC UINT8                         mTypeBefore, mTypeAfter;
 STATIC CHAR8                         mWcNote[160];
-STATIC CHAR8                         mModeHow[48];
+STATIC CHAR8                         mModeHow[64];
+STATIC UINT32                        mRefreshMilliHz;   // EDID preferred timing, 0 if unknown
 
 STATIC UINT32   *mLine;                              // one scaled row (direct path)
 STATIC UINT32   *mBltBuf;                            // the whole scaled picture (Blt path)
@@ -126,6 +128,15 @@ EdidPreferred (
 
   *W = E[56] | ((E[58] & 0xF0) << 4);
   *H = E[59] | ((E[61] & 0xF0) << 4);
+
+  // Refresh rate of that timing: pixel clock / (total width x total height).
+  {
+    UINT64  Clock  = (UINT64)(E[54] | (E[55] << 8)) * 10000;
+    UINT64  Htotal = *W + (E[57] | ((E[58] & 0x0F) << 8));
+    UINT64  Vtotal = *H + (E[60] | ((E[61] & 0x0F) << 8));
+    mRefreshMilliHz = (Htotal * Vtotal) != 0 ? (UINT32)DivU64x64Remainder (Clock * 1000, Htotal * Vtotal, NULL) : 0;
+  }
+
   return TRUE;
 }
 
@@ -165,7 +176,7 @@ PickMode (
   }
 
   if (Native >= 0) {
-    AsciiSPrint (mModeHow, sizeof (mModeHow), "native (EDID %dx%d)", Ew, Eh);
+    AsciiSPrint (mModeHow, sizeof (mModeHow), "native (EDID %dx%d @ %d.%03d Hz)", Ew, Eh, mRefreshMilliHz / 1000, mRefreshMilliHz % 1000);
     return Native;
   }
 
@@ -572,7 +583,28 @@ VideoExplainMemoryType (
   VOID
   )
 {
+  UINT64  End;
+  UINT32  Edges = 0, Reads = 0;
+  UINT8   V, Prev;
+
   if (mFb != NULL && mFormat != PixelBltOnly) {
     FbMemoryType ((UINTN)mFb, TRUE);
   }
+
+  // UEFI has no vblank signal. The legacy VGA input status register (port
+  // 0x3DA, bit 3 = vertical retrace) is the only generic candidate: count
+  // its rising edges for 200 ms. ~12 means it follows the display.
+  Prev = IoRead8 (0x3DA);
+  End  = TimingNow () + TimingMsToTicks (200);
+  while ((INT64)(End - TimingNow ()) > 0) {
+    V = IoRead8 (0x3DA);
+    Reads++;
+    if ((V & BIT3) && !(Prev & BIT3)) {
+      Edges++;
+    }
+
+    Prev = V;
+  }
+
+  LogPrint ("video: VGA retrace bit (port 0x3DA): %d rising edges in 200 ms (%d reads, last 0x%02x)\n", Edges, Reads, Prev);
 }

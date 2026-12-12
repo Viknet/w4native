@@ -37,6 +37,7 @@ typedef struct {
   UINT8      Frame[FB_BYTES];           // last composited frame (for the pause menu)
   UINT8      Scratch[FB_BYTES];         // frame + overlays
   INPUT_STATE  In;
+  UINT8      Ignore[4];                 // buttons held since the menu / picker: ignored until released
 } SESSION;
 
 STATIC SESSION  mS;
@@ -278,7 +279,8 @@ SetInput (
   UINTN  P;
 
   for (P = 0; P < 4; P++) {
-    w4_runtimeSetGamepad ((int)P, mS.In.Pads[P]);
+    mS.Ignore[P] &= mS.In.Pads[P];      // released: counts again
+    w4_runtimeSetGamepad ((int)P, mS.In.Pads[P] & ~mS.Ignore[P]);
   }
 
   if (mS.In.MouseSeen) {
@@ -318,6 +320,7 @@ PlayCart (
   Boot ();
   VideoInvalidate ();
   InputFlush ();
+  SetMem (mS.Ignore, sizeof (mS.Ignore), 0xFF);   // the button that chose the cart
   FrameStart (60);
   for ( ; ;) {
     FrameWait ();
@@ -363,6 +366,7 @@ PlayCart (
       Result = UiPauseMenu (mS.Frame, mS.CartPalette, Cart->Title, mS.HaveState, CanGoBack);
       VideoInvalidate ();
       InputFlush ();
+      SetMem (mS.Ignore, sizeof (mS.Ignore), 0xFF);   // the button that chose the item
       FrameResync ();
       gW4RecoverArmed = TRUE;
       if (Result == MenuSaveState && mS.State != NULL) {

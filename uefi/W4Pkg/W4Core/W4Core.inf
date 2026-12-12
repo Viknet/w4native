@@ -1,5 +1,6 @@
 ## @file
-#  The upstream WASM-4 runtime core + wasm3 interpreter, unmodified, plus the
+#  The upstream WASM-4 runtime core + wasm3 interpreter (one wasm3 fix, see
+#  cmake/PatchWasm3.cmake), plus the
 #  pure-C shared code of w4native, built against W4Libc.
 #  SPDX-License-Identifier: ISC  (third-party parts: see THIRD_PARTY_NOTICES.md)
 ##
@@ -19,7 +20,7 @@
   ../../../third_party/wasm4/runtimes/native/src/backend/wasm_wasm3.c
   ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_bind.c
   ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_code.c
-  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_compile.c
+  ../../../build-uefi/wasm3/m3_compile.c          # with a fix, written by scripts/build-uefi.sh (cmake/PatchWasm3.cmake)
   ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_core.c
   ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_env.c
   ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_exec.c
