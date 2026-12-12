@@ -15,7 +15,7 @@
 #include <Library/UefiLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 
-#define W4_VERSION  "0.2.0"
+#define W4_VERSION  "0.2.1"
 
 //
 // Log.c - one log for everything: libc stdout/stderr (core and wasm3
