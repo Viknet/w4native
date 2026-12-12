@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: ISC
-// Freestanding C library subset for W4.efi (see ../README.md).
+// Freestanding C library subset (see ../README.md).
 #pragma once
 typedef __SIZE_TYPE__    size_t;
 typedef __PTRDIFF_TYPE__ ptrdiff_t;

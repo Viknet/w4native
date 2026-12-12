@@ -9,21 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "w4libc.h"
-
-struct w4libc_FILE {
-    int stream;
-};
-
-static struct w4libc_FILE stdoutFile = { 1 }, stderrFile = { 2 };
-FILE* const stdout = &stdoutFile;
-FILE* const stderr = &stderrFile;
-
-static w4libc_OutputFn output;
-
-void w4libc_setOutput (w4libc_OutputFn fn) {
-    output = fn;
-}
+#include "internal.h"
 
 // ---------------------------------------------------------------------------
 
@@ -248,12 +234,11 @@ int snprintf (char* restrict buf, size_t size, const char* restrict fmt, ...) {
 
 // ---------------------------------------------------------------------------
 
-static void write (FILE* f, const char* text, size_t len) {
-    if (output && len) output(f->stream, text, len);
-}
+// Streams: the platform layer (uefi/, linux/) writes the bytes.
+#define write __w4libc_write
 
 int vfprintf (FILE* restrict f, const char* restrict fmt, va_list ap) {
-    char buf[512];
+    char buf[1024];
     va_list copy;
     va_copy(copy, ap);
     int n = vsnprintf(buf, sizeof(buf), fmt, copy);
@@ -297,4 +282,3 @@ int fputc (int c, FILE* f) {
 
 int putc (int c, FILE* f) { return fputc(c, f); }
 int putchar (int c) { return fputc(c, stdout); }
-int fflush (FILE* f) { (void)f; return 0; }

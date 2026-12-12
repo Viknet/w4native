@@ -43,4 +43,4 @@
 [BuildOptions]
   # Third-party code as-is: no warnings-as-errors, builtins on, -O2 like the
   # desktop build. The include paths reach the core and wasm3 headers.
-  GCC:*_*_X64_CC_FLAGS = -ffp-contract=off -nostdinc -fbuiltin -fno-math-errno -std=gnu11 -O2 -w -Wno-error -I$(WORKSPACE)/../src/core -I$(WORKSPACE)/../src/wasm3 -I$(WORKSPACE)/../src/common
+  GCC:*_*_X64_CC_FLAGS = -I$(WORKSPACE)/../src/libc/include -ffp-contract=off -nostdinc -fbuiltin -fno-math-errno -std=gnu11 -O2 -w -Wno-error -I$(WORKSPACE)/../src/core -I$(WORKSPACE)/../src/wasm3 -I$(WORKSPACE)/../src/common

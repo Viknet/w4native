@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: ISC
-// The exactly-rounded math functions map to single SSE2 instructions;
+// The exactly-rounded math functions map to single instructions (SSE2, A64);
 // ceil/floor/trunc/rint/powf come from musl (musl/).
 #include <math.h>
 
 // Explicit instructions and bit operations: under EDK2's flags GCC may lower
 // the __builtin_ forms back into calls to these very functions.
+#if defined(__x86_64__)
 double sqrt (double x)   { __asm__ ("sqrtsd %1, %0" : "=x"(x) : "x"(x)); return x; }
 float  sqrtf (float x)   { __asm__ ("sqrtss %1, %0" : "=x"(x) : "x"(x)); return x; }
+#elif defined(__aarch64__)
+double sqrt (double x)   { __asm__ ("fsqrt %d0, %d1" : "=w"(x) : "w"(x)); return x; }
+float  sqrtf (float x)   { __asm__ ("fsqrt %s0, %s1" : "=w"(x) : "w"(x)); return x; }
+#else
+#error "sqrt: unsupported architecture"
+#endif
 
 typedef union { double f; unsigned long long i; } D;
 typedef union { float f; unsigned i; } F;

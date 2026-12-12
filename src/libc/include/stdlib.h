@@ -16,3 +16,5 @@ double             strtod (const char* restrict s, char** restrict end);
 int                atoi (const char* s);
 long               atol (const char* s);
 int                abs (int x);
+char*              getenv (const char* name);
+void               qsort (void* base, size_t count, size_t size, int (*compare) (const void*, const void*));

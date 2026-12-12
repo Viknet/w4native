@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: ISC
-// <string.h>, <stdlib.h> number parsing and exit, freestanding.
+// <string.h> and <stdlib.h> number parsing, freestanding (compiled with
+// -fno-builtin, so these loops aren't turned back into calls to themselves).
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "w4libc.h"
-
 // GCC turns these very loops back into calls to themselves unless told not to.
+#if defined(__GNUC__) && !defined(__clang__)
 #define NO_LOOP_TO_CALL __attribute__((optimize("no-tree-loop-distribute-patterns")))
+#else
+#define NO_LOOP_TO_CALL
+#endif
 
 NO_LOOP_TO_CALL void* memcpy (void* restrict dst, const void* restrict src, size_t n) {
     void* ret = dst;
+#if defined(__x86_64__)
     __asm__ volatile ("rep movsb" : "+D"(dst), "+S"(src), "+c"(n) : : "memory");
+#else
+    unsigned char* d = dst;
+    const unsigned char* s = src;
+    if ((((uintptr_t)d | (uintptr_t)s) & 7) == 0) {
+        for (; n >= 8; n -= 8, d += 8, s += 8) *(uint64_t*)d = *(const uint64_t*)s;
+    }
+    while (n--) *d++ = *s++;
+#endif
     return ret;
 }
 
@@ -27,7 +39,15 @@ NO_LOOP_TO_CALL void* memmove (void* dst, const void* src, size_t n) {
 
 NO_LOOP_TO_CALL void* memset (void* dst, int c, size_t n) {
     void* ret = dst;
+#if defined(__x86_64__)
     __asm__ volatile ("rep stosb" : "+D"(dst), "+c"(n) : "a"(c) : "memory");
+#else
+    unsigned char* d = dst;
+    uint64_t v = (unsigned char)c * 0x0101010101010101ull;
+    while (n && ((uintptr_t)d & 7)) { *d++ = (unsigned char)c; n--; }
+    for (; n >= 8; n -= 8, d += 8) *(uint64_t*)d = v;
+    while (n--) *d++ = (unsigned char)c;
+#endif
     return ret;
 }
 
@@ -184,19 +204,7 @@ int atoi (const char* s) { return (int)strtol(s, NULL, 10); }
 long atol (const char* s) { return strtol(s, NULL, 10); }
 int abs (int x) { return x < 0 ? -x : x; }
 
-// ---------------------------------------------------------------------------
-
-static w4libc_ExitFn exitHook;
-
-void w4libc_setExit (w4libc_ExitFn fn) {
-    exitHook = fn;
-}
-
-_Noreturn void exit (int status) {
-    if (exitHook) exitHook(status);
-    for (;;) __asm__ volatile ("cli; hlt");
-}
-
-_Noreturn void abort (void) {
-    exit(134);
+// Compilers turn memcmp(...) == 0 into this.
+int bcmp (const void* a, const void* b, size_t n) {
+    return memcmp(a, b, n);
 }

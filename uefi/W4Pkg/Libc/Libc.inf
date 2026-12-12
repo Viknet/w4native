@@ -11,26 +11,28 @@
   LIBRARY_CLASS  = W4Libc
 
 [Sources]
-  Alloc.c
-  Libgcc.c
-  Math.c
-  Printf.c
-  String.c
-  musl/ceil.c
-  musl/ceilf.c
-  musl/exp2f_data.c
-  musl/floor.c
-  musl/floorf.c
-  musl/__math_invalidf.c
-  musl/__math_oflowf.c
-  musl/__math_uflowf.c
-  musl/__math_xflowf.c
-  musl/powf.c
-  musl/powf_data.c
-  musl/rint.c
-  musl/rintf.c
-  musl/trunc.c
-  musl/truncf.c
+  ../../../src/libc/string.c
+  ../../../src/libc/printf.c
+  ../../../src/libc/math.c
+  ../../../src/libc/libgcc.c
+  ../../../src/libc/stdlib.c
+  ../../../src/libc/uefi/alloc.c
+  ../../../src/libc/uefi/sys.c
+  ../../../src/libc/musl/__math_invalidf.c
+  ../../../src/libc/musl/__math_oflowf.c
+  ../../../src/libc/musl/__math_uflowf.c
+  ../../../src/libc/musl/__math_xflowf.c
+  ../../../src/libc/musl/ceil.c
+  ../../../src/libc/musl/ceilf.c
+  ../../../src/libc/musl/exp2f_data.c
+  ../../../src/libc/musl/floor.c
+  ../../../src/libc/musl/floorf.c
+  ../../../src/libc/musl/powf.c
+  ../../../src/libc/musl/powf_data.c
+  ../../../src/libc/musl/rint.c
+  ../../../src/libc/musl/rintf.c
+  ../../../src/libc/musl/trunc.c
+  ../../../src/libc/musl/truncf.c
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -44,4 +46,4 @@
   # Our own headers only (Libc/include), compiler builtins on, C11 semantics.
   # No LTO: the compiler emits calls to memcpy, __popcountdi2 etc. late in
   # LTO code generation, after it would have dropped LTO-compiled definitions.
-  GCC:*_*_X64_CC_FLAGS = -nostdinc -fbuiltin -fno-math-errno -std=gnu11 -O2 -w -Wno-error -fno-lto
+  GCC:*_*_X64_CC_FLAGS = -I$(WORKSPACE)/../src/libc/include -nostdinc -fbuiltin -fno-math-errno -std=gnu11 -O2 -w -Wno-error -fno-lto
