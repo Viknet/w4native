@@ -1,87 +1,121 @@
 # SPDX-License-Identifier: ISC
 # w4native build. Needs a C compiler (gcc or clang) and GNU make.
 #
-#   make                 player and headless runner (static, no libc dependency)
-#   make player          w4native (Wayland/X11, PulseAudio/PipeWire/ALSA, evdev gamepads)
+#   make                 player and headless runner
+#   make player          Linux: w4native, a static binary (Wayland/X11,
+#                        PulseAudio/PipeWire/ALSA, evdev gamepads), no libc needed
+#                        macOS: w4native.app, universal (arm64 + x86_64), macOS 11+
 #   make headless        w4native-headless (golden hashes, scripted runs)
-#   make install        PREFIX=/usr/local (bin/, share/w4native/palettes, share/doc/w4native)
 #   make test            golden-hash test with the headless runner
+#   make install         Linux: PREFIX=/usr/local (bin/, share/w4native/palettes, share/doc/w4native)
 #   make clean
 #
 # Variables: CC (default cc), OPT (default -O2), BUILD (output directory),
-# TARGET (clang cross target, e.g. aarch64-linux-gnu).
+# TARGET (Linux: clang cross target, e.g. aarch64-linux-gnu).
 
 .DEFAULT_GOAL := all
-CC    ?= cc
-OPT   ?= -O2
-# Cross builds with clang: make CC=clang TARGET=aarch64-linux-gnu (links with lld).
-ifdef TARGET
-TARGET_FLAGS := --target=$(TARGET)
-LD_FLAGS_TARGET := -fuse-ld=lld
-ARCH  := $(firstword $(subst -, ,$(TARGET)))
-else
-ARCH  := $(shell $(CC) -dumpmachine | cut -d- -f1)
-endif
-BUILD ?= build/$(ARCH)
+CC      ?= cc
+OPT     ?= -O2
 VERSION := 0.2.1
+UNAME   := $(shell uname -s)
 
 # --- sources -----------------------------------------------------------------
-CORE_SRC  := src/core/runtime.c src/core/apu.c src/core/framebuffer.c src/core/util.c \
-             src/core/backend/wasm_wasm3.c $(wildcard src/wasm3/*.c)
+CORE_SRC   := src/core/runtime.c src/core/apu.c src/core/framebuffer.c src/core/util.c \
+              src/core/backend/wasm_wasm3.c $(wildcard src/wasm3/*.c)
 COMMON_SRC := src/common/bundle.c src/common/cart.c src/common/hashrun.c src/common/palette.c
-PLAYER_SRC := src/common/player.c src/common/png.c \
-              src/linux/main.c src/linux/wayland.c src/linux/x11.c src/linux/pulse.c src/linux/alsa.c src/linux/evdev.c
-LIBC_SRC  := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
-             $(wildcard src/libc/musl/*.c) \
-             src/libc/linux/start.c src/libc/linux/stdio.c src/libc/linux/sys.c src/libc/linux/alloc.c
+PLAYER_COMMON_SRC := src/common/player.c src/common/png.c
 
-# --- flags -------------------------------------------------------------------
-# Own headers only (src/libc/include); no system headers, no system libraries.
 # -ffp-contract=off: no fused multiply-add, so audio hashes match on every CPU.
 # -fno-builtin-powf: clang would turn powf(2, x) into exp2f(x), which may round
 # differently; the golden hashes come from powf.
-BASE_CFLAGS := $(TARGET_FLAGS) -std=gnu11 $(OPT) -ffp-contract=off -fno-math-errno -fno-builtin-powf -fno-stack-protector \
+FP_FLAGS := -ffp-contract=off -fno-math-errno -fno-builtin-powf
+
+ifeq ($(UNAME),Darwin)
+# --- macOS: system libc (libSystem) and system frameworks --------------------
+ARCH_FLAGS  ?= -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
+BUILD       ?= build/macos
+BASE_CFLAGS := $(ARCH_FLAGS) -std=gnu11 $(OPT) $(FP_FLAGS) -ffunction-sections -fdata-sections
+LDFLAGS     := $(ARCH_FLAGS) -Wl,-dead_strip
+PLAYER_SRC  := $(PLAYER_COMMON_SRC)
+PLAYER_OBJC := src/macos/main.m
+PLAYER_LIBS := -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework GameController
+LIBC_SRC    :=
+LIBGCC      :=
+else
+# --- Linux: own libc, no system headers or libraries -------------------------
+ifdef TARGET
+TARGET_FLAGS    := --target=$(TARGET)
+LD_FLAGS_TARGET := -fuse-ld=lld
+ARCH := $(firstword $(subst -, ,$(TARGET)))
+else
+ARCH := $(shell $(CC) -dumpmachine | cut -d- -f1)
+endif
+BUILD       ?= build/$(ARCH)
+BASE_CFLAGS := $(TARGET_FLAGS) -std=gnu11 $(OPT) $(FP_FLAGS) -fno-stack-protector \
                -fno-pie -fno-plt -ffunction-sections -fdata-sections -nostdinc \
                -Isrc/libc/include -Isrc/libc/linux/include
-CORE_CFLAGS   := $(BASE_CFLAGS) -Isrc/core -Isrc/wasm3 -Isrc/common -w
-COMMON_CFLAGS := $(BASE_CFLAGS) -DW4N_VERSION=\"$(VERSION)\" -Isrc/core -Isrc/wasm3 -Isrc/common -Wall -Wextra -Wno-unused-parameter
-LIBC_CFLAGS   := $(BASE_CFLAGS) -fno-builtin -w
-LDFLAGS := $(TARGET_FLAGS) $(LD_FLAGS_TARGET) -static -nostdlib -Wl,--gc-sections -Wl,--build-id=none -s
+LDFLAGS     := $(TARGET_FLAGS) $(LD_FLAGS_TARGET) -static -nostdlib -Wl,--gc-sections -Wl,--build-id=none -s
+PLAYER_SRC  := $(PLAYER_COMMON_SRC) src/linux/main.c src/linux/wayland.c src/linux/x11.c \
+               src/linux/pulse.c src/linux/alsa.c src/linux/evdev.c
+PLAYER_OBJC :=
+PLAYER_LIBS :=
+LIBC_SRC    := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
+               $(wildcard src/libc/musl/*.c) \
+               src/libc/linux/start.c src/libc/linux/stdio.c src/libc/linux/sys.c src/libc/linux/alloc.c
 # The compiler's own helper library (libgcc / compiler-rt builtins), when installed.
-LIBGCC  := $(wildcard $(shell $(CC) $(TARGET_FLAGS) -print-libgcc-file-name))
+LIBGCC      := $(wildcard $(shell $(CC) $(TARGET_FLAGS) -print-libgcc-file-name))
+endif
+
+CORE_CFLAGS   := $(BASE_CFLAGS) -Isrc/core -Isrc/wasm3 -Isrc/common -w
+COMMON_CFLAGS := $(BASE_CFLAGS) -DW4N_VERSION=\"$(VERSION)\" -Isrc/core -Isrc/wasm3 -Isrc/common \
+                 -Wall -Wextra -Wno-unused-parameter
+LIBC_CFLAGS   := $(BASE_CFLAGS) -fno-builtin -w
 
 # --- objects -----------------------------------------------------------------
 obj = $(patsubst %.c,$(BUILD)/obj/%.o,$(1))
-CORE_OBJ   := $(call obj,$(CORE_SRC))
-COMMON_OBJ := $(call obj,$(COMMON_SRC))
-LIBC_OBJ   := $(call obj,$(LIBC_SRC))
-PLAYER_OBJ := $(call obj,$(PLAYER_SRC))
+CORE_OBJ     := $(call obj,$(CORE_SRC))
+COMMON_OBJ   := $(call obj,$(COMMON_SRC))
+LIBC_OBJ     := $(call obj,$(LIBC_SRC))
+PLAYER_OBJ   := $(call obj,$(PLAYER_SRC)) $(patsubst %.m,$(BUILD)/obj/%.o,$(PLAYER_OBJC))
+HEADLESS_OBJ := $(BUILD)/obj/src/headless/main.o
 
 $(CORE_OBJ): $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CORE_CFLAGS) -MMD -c $< -o $@
-$(COMMON_OBJ) $(PLAYER_OBJ) $(BUILD)/obj/src/headless/main.o: $(BUILD)/obj/%.o: %.c
+$(COMMON_OBJ) $(call obj,$(PLAYER_SRC)) $(HEADLESS_OBJ): $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(COMMON_CFLAGS) -MMD -c $< -o $@
 $(LIBC_OBJ): $(BUILD)/obj/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LIBC_CFLAGS) -MMD -c $< -o $@
+$(BUILD)/obj/%.o: %.m
+	@mkdir -p $(dir $@)
+	$(CC) $(COMMON_CFLAGS) -fobjc-arc -MMD -c $< -o $@
 
 # --- targets -----------------------------------------------------------------
 .PHONY: all player headless test install clean
 all: player headless
-player: $(BUILD)/w4native
 headless: $(BUILD)/w4native-headless
 
+$(BUILD)/w4native-headless: $(HEADLESS_OBJ) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
+
 $(BUILD)/w4native: $(PLAYER_OBJ) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC) $(PLAYER_LIBS)
+
+ifeq ($(UNAME),Darwin)
+APP := $(BUILD)/w4native.app
+player: $(APP)
+$(APP): $(BUILD)/w4native src/macos/Info.plist
+	rm -rf $@
+	mkdir -p $@/Contents/MacOS $@/Contents/Resources
+	cp $(BUILD)/w4native $@/Contents/MacOS/w4native
+	cp -R palettes $@/Contents/Resources/palettes
+	sed 's/@VERSION@/$(VERSION)/g' src/macos/Info.plist > $@/Contents/Info.plist
+	codesign --force --sign - $@
+else
+player: $(BUILD)/w4native
 	@rm -rf $(BUILD)/palettes && cp -r palettes $(BUILD)/palettes   # runs in place with palettes
-
-$(BUILD)/w4native-headless: $(BUILD)/obj/src/headless/main.o $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
-	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
-
-test: $(BUILD)/w4native-headless
-	tests/run.sh $<
 
 PREFIX ?= /usr/local
 install: $(BUILD)/w4native
@@ -89,6 +123,10 @@ install: $(BUILD)/w4native
 	install -d $(DESTDIR)$(PREFIX)/share/w4native/palettes $(DESTDIR)$(PREFIX)/share/doc/w4native
 	install -m644 palettes/*.hex palettes/CREDITS.md $(DESTDIR)$(PREFIX)/share/w4native/palettes/
 	install -m644 LICENSE THIRD_PARTY_NOTICES.md README.md $(DESTDIR)$(PREFIX)/share/doc/w4native/
+endif
+
+test: $(BUILD)/w4native-headless
+	tests/run.sh $<
 
 clean:
 	rm -rf build
