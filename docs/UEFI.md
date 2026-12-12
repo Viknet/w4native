@@ -54,12 +54,12 @@ W4.efi -version
 
 | | |
 |---|---|
-| Gamepad (Xbox 360 / XInput, USB) | D-pad or left stick; A / X = **X**, B / Y = **Z**; Start or Guide = menu. Players 1–4 in the order found. |
+| Gamepad (Xbox 360 / XInput, USB) | D-pad or left stick = arrows (in games and menus); A / X = **X** (Enter in menus), B / Y = **Z** (Esc in menus); Start, Back or Guide = menu; LB / RB = load / save state. Players 1–4 in the order found. |
 | Keyboard, player 1 | arrows; X / V / K / Space = **X**; Z / C / Y / W / J = **Z** |
 | Keyboard, player 2 | E S D F; Tab = **X**; A / Q = **Z** |
 | Esc | pause menu: resume, save / load state, reset, palette, cart list, exit, power off |
 | `]` `[` `\` `0` | next / previous palette, reverse colours, cart palette |
-| 2 / 4, R | save / load state, reset |
+| 2 / 4, R | save / load state, reset (as in the official WASM-4 player) |
 | Ctrl+C | exit W4.efi |
 | Mouse, touchpad, touch screen | pointer for carts that use it (a cursor is drawn) |
 
@@ -67,7 +67,8 @@ W4.efi -version
 W4.efi treats a key as held until its repeats stop, or for `-kbhold` ms
 when it doesn't repeat. So a tap counts as a short hold, and only one key
 can be held at a time (the last one pressed repeats). That's fine for
-menus and many games; for action games use a gamepad. Other gamepads
+menus and many games; for action games use a gamepad (a fix is planned,
+see [ROADMAP.md](ROADMAP.md)). Other gamepads
 (Xbox One and newer, DualShock, generic HID) aren't supported yet.
 
 ## How it works

@@ -35,6 +35,8 @@
 #define MAX_HELD      8
 #define PAD_DATA      64
 #define STICK_DEAD    12000
+#define PAD_REPEAT_DELAY_MS  400  // menu auto-repeat of a held direction
+#define PAD_REPEAT_MS        110
 
 // XInput report buttons (INPUT.md)
 #define XB_UP     BIT0
@@ -43,6 +45,8 @@
 #define XB_RIGHT  BIT3
 #define XB_START  BIT4
 #define XB_BACK   BIT5
+#define XB_LB     BIT8
+#define XB_RB     BIT9
 #define XB_GUIDE  BIT10
 #define XB_A      BIT12
 #define XB_B      BIT13
@@ -80,6 +84,8 @@ typedef struct {
   UINT8                  Cur[PAD_DATA];
   UINTN                  CurLen;
   UINT16                 Buttons;
+  UINT8                  Dirs;          // W4_BUTTON_UP/DOWN/LEFT/RIGHT held (D-pad or stick)
+  UINT64                 DirRepeatAt;   // menu auto-repeat of a held direction
   UINT64                 LastRestart;
 } PAD;
 
@@ -480,21 +486,43 @@ PollPad (
   St->Pads[Index] |= W;
   Pressed    = B & ~P->Buttons;
   P->Buttons = B;
-  if (Pressed & (XB_START | XB_GUIDE)) {
+  if (Pressed & (XB_START | XB_BACK | XB_GUIDE)) {
     St->Menu = TRUE;
   }
 
-  // Menu navigation keys from the pad (edges only).
-  if (St->KeyCount + 4 <= ARRAY_SIZE (St->Keys)) {
-    if (Pressed & XB_UP)    { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_UP, 0); }
-    if (Pressed & XB_DOWN)  { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_DOWN, 0); }
-    if (Pressed & XB_LEFT)  { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_LEFT, 0); }
-    if (Pressed & XB_RIGHT) { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_RIGHT, 0); }
+  if (Pressed & XB_LB) {
+    St->LoadState = TRUE;
   }
 
-  if (St->KeyCount + 2 <= ARRAY_SIZE (St->Keys)) {
-    if (Pressed & XB_A) { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_NULL, CHAR_CARRIAGE_RETURN); }
-    if (Pressed & XB_B) { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_ESC, 0); }
+  if (Pressed & XB_RB) {
+    St->SaveState = TRUE;
+  }
+
+  // Keys for menus, tagged INPUT_KEY_PAD: directions from the D-pad or the
+  // stick (auto-repeated while held, like a keyboard), A/X = Enter, B/Y = Esc.
+  {
+    UINT8   Dirs     = W & (W4_BUTTON_UP | W4_BUTTON_DOWN | W4_BUTTON_LEFT | W4_BUTTON_RIGHT);
+    UINT8   New      = Dirs & ~P->Dirs;
+    UINT8   Emit     = New;
+    UINT32  Flags    = INPUT_KEY_PAD;
+
+    if (New != 0) {
+      P->DirRepeatAt = Now + TimingMsToTicks (PAD_REPEAT_DELAY_MS);
+    } else if (Dirs != 0 && (INT64)(Now - P->DirRepeatAt) >= 0) {
+      Emit           = Dirs;
+      Flags         |= INPUT_KEY_REPEAT;
+      P->DirRepeatAt = Now + TimingMsToTicks (PAD_REPEAT_MS);
+    }
+
+    P->Dirs = Dirs;
+    if (St->KeyCount + 6 <= ARRAY_SIZE (St->Keys)) {
+      if (Emit & W4_BUTTON_UP)    { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_UP, 0) | Flags; }
+      if (Emit & W4_BUTTON_DOWN)  { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_DOWN, 0) | Flags; }
+      if (Emit & W4_BUTTON_LEFT)  { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_LEFT, 0) | Flags; }
+      if (Emit & W4_BUTTON_RIGHT) { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_RIGHT, 0) | Flags; }
+      if (Pressed & (XB_A | XB_X)) { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_NULL, CHAR_CARRIAGE_RETURN) | INPUT_KEY_PAD; }
+      if (Pressed & (XB_B | XB_Y)) { St->Keys[St->KeyCount++] = INPUT_KEY (SCAN_ESC, 0) | INPUT_KEY_PAD; }
+    }
   }
 }
 
@@ -670,7 +698,7 @@ InputPoll (
   St->MouseButtons = mMouseButtons;
   St->MouseSeen    = mMouseSeen;
   for (I = 0; I < St->KeyCount; I++) {
-    if ((St->Keys[I] & ~INPUT_KEY_REPEAT) == INPUT_KEY (SCAN_ESC, 0) && !(St->Keys[I] & INPUT_KEY_REPEAT)) {
+    if (St->Keys[I] == INPUT_KEY (SCAN_ESC, 0)) {   // keyboard Esc (pad B/Y only means Esc inside menus)
       St->Menu = TRUE;
     }
   }

@@ -327,7 +327,7 @@ IsKey (
   IN CHAR16  Char
   )
 {
-  return (Key & ~INPUT_KEY_REPEAT) == INPUT_KEY (Scan, Char);
+  return (Key & ~INPUT_KEY_FLAGS) == INPUT_KEY (Scan, Char);
 }
 
 STATIC

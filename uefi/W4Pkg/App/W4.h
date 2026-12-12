@@ -260,14 +260,18 @@ VideoScreenSize (
 //
 #define INPUT_KEY(Scan, Char)  (((UINT32)(Scan) << 16) | (UINT16)(Char))
 #define INPUT_KEY_REPEAT       BIT31    // typematic repeat (not a new press)
+#define INPUT_KEY_PAD          BIT30    // made by a gamepad for menus (not a keyboard key)
+#define INPUT_KEY_FLAGS        (INPUT_KEY_REPEAT | INPUT_KEY_PAD)
 
 typedef struct {
   UINT8      Pads[4];                   // W4_BUTTON_* per player
   INT16      MouseX, MouseY;            // 160x160 space
   UINT8      MouseButtons;
   BOOLEAN    MouseSeen;                 // a pointer device has reported
-  BOOLEAN    Menu;                      // Esc, or Start/Guide on a pad
+  BOOLEAN    Menu;                      // Esc, or Start/Back/Guide on a pad
   BOOLEAN    Quit;                      // Ctrl+C
+  BOOLEAN    SaveState;                 // right bumper on a pad
+  BOOLEAN    LoadState;                 // left bumper on a pad
   UINT32     Keys[16];                  // key presses this poll (INPUT_KEY), pads add menu keys
   UINTN      KeyCount;
 } INPUT_STATE;

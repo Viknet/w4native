@@ -332,7 +332,7 @@ PlayCart (
 
     for (K = 0; K < mS.In.KeyCount; K++) {
       Key = mS.In.Keys[K];
-      if (Key & INPUT_KEY_REPEAT) {
+      if (Key & INPUT_KEY_FLAGS) {       // repeats and pad menu keys
         continue;
       }
 
@@ -358,6 +358,16 @@ PlayCart (
         default:
           break;
       }
+    }
+
+    // Bumpers: LB = load state, RB = save state (like keys 4 and 2).
+    if (mS.In.SaveState && mS.State != NULL) {
+      w4_runtimeSerialize (mS.State);
+      mS.HaveState = TRUE;
+    }
+
+    if (mS.In.LoadState && mS.HaveState) {
+      w4_runtimeUnserialize (mS.State);
     }
 
     if (mS.In.Menu) {
