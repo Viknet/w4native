@@ -1,5 +1,7 @@
 # w4native
 
+[![build](https://github.com/Viknet/w4native/actions/workflows/build.yml/badge.svg)](https://github.com/Viknet/w4native/actions/workflows/build.yml)
+
 A small standalone player for [WASM-4](https://wasm4.org) fantasy-console
 carts, with no browser. It runs on Linux and macOS, on x86-64 and ARM64.
 
@@ -40,6 +42,10 @@ w4native            # run the cart bundled into the executable
   - `--palette NAME` (a file name without `.hex`) picks one at start.
   - A palette changes only what's displayed: the cart, its saves and savestates are untouched.
 - **Pacing:** on a ~60 Hz display, frames follow vsync. Otherwise a 60 Hz timer drives them. `--vsync` overrides this.
+
+## Downloads
+
+Builds for Linux (x86-64, arm64), macOS (universal) and UEFI are on the [Releases](https://github.com/Viknet/w4native/releases) page; every CI run also keeps them as artifacts. See [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Building
 
