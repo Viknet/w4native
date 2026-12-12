@@ -27,7 +27,7 @@ STATIC UINT64     mTick100ns;
 STATIC UINT64     mGuard;                // spin for the last mGuard ticks
 STATIC EFI_EVENT  mTickEvent;
 STATIC UINT64     mFrame, mNext, mLastFrameStart;
-STATIC UINT64     mLate, mResyncs, mFrames;
+STATIC UINT64     mLate, mResyncs, mFrames, mSkipped;
 STATIC UINT32     mHist[HIST_MS + 1];   // frame-to-frame time, 1 ms buckets (last: >= HIST_MS)
 
 UINT64
@@ -175,12 +175,19 @@ WaitUntil (
 }
 
 // Call at the start of every frame: waits for its slot and records stats.
-VOID
+// Waits for the next 1/60 s deadline. Returns TRUE when this frame starts
+// more than half a frame late: the caller may skip showing it (the game
+// still runs every frame, so its speed stays right on slow displays). Only
+// more than MAX_BEHIND frames behind resyncs, slowing the game down.
+#define MAX_BEHIND  4
+
+BOOLEAN
 FrameWait (
   VOID
   )
 {
   UINT64  Now, Ms;
+  INT64   Behind;
 
   if ((INT64)(AsmReadTsc () - mNext) > 0) {
     mLate++;
@@ -188,9 +195,11 @@ FrameWait (
 
   WaitUntil (mNext);
   Now    = AsmReadTsc ();
+  Behind = (INT64)(Now - mNext);
   mNext += mFrame;
-  if ((INT64)(Now - mNext) > (INT64)mFrame) {
-    mNext = Now + mFrame;                // a whole frame behind: resync
+  if (Behind > (INT64)(mFrame * MAX_BEHIND)) {
+    mNext  = Now + mFrame;               // too far behind to catch up: resync
+    Behind = 0;
     mResyncs++;
   }
 
@@ -201,6 +210,23 @@ FrameWait (
   }
 
   mLastFrameStart = Now;
+  return Behind > (INT64)(mFrame / 2);
+}
+
+VOID
+FrameNoteSkip (
+  VOID
+  )
+{
+  mSkipped++;
+}
+
+UINT64
+FrameSkipCount (
+  VOID
+  )
+{
+  return mSkipped;
 }
 
 // After a pause (menu, file I/O): don't count the gap, don't rush.
@@ -225,7 +251,7 @@ FrameDescribe (
     return;
   }
 
-  N = AsciiSPrint (Line, sizeof (Line), "timing: %ld frames, %ld late, %ld resyncs; frame time histogram (ms:count)", mFrames, mLate, mResyncs);
+  N = AsciiSPrint (Line, sizeof (Line), "timing: %ld frames, %ld late, %ld not shown (skipped to keep up), %ld resyncs; frame time histogram (ms:count)", mFrames, mLate, mSkipped, mResyncs);
   for (I = 0; I <= HIST_MS; I++) {
     if (mHist[I] != 0) {
       N += AsciiSPrint (Line + N, sizeof (Line) - N, " %d%a:%d", I, I == HIST_MS ? "+" : "", mHist[I]);

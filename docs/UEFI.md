@@ -45,6 +45,7 @@ W4.efi -version
 | `-kbhold MS` | firmware keyboards: how long a key counts as held before its first repeat (600) |
 | `-blt` | present with GOP Blt instead of writing the framebuffer |
 | `-nowc` | don't make the framebuffer write-combining |
+| `-slowpresent MS` | add MS to every frame shown (testing frame skipping) |
 | `-wcbsp`, `-wcdebug` | write-combining on this CPU only / trace its steps on screen |
 | `-info` | more detail in the log: GOP modes, MTRR and PAT state, and a keyboard test (each keyboard is detached for 4 s while the screen asks for key presses) |
 
@@ -61,8 +62,15 @@ W4.efi -version
 | Esc | pause menu: resume, save / load state, reset, palette, cart list, exit, power off |
 | `]` `[` `\` `0` | next / previous palette, reverse colours, cart palette |
 | 2 / 4, R | save / load state, reset (as in the official WASM-4 player) |
+| F5 / F6 | previous / next video mode |
+| F7 | how frames reach the screen: write-combining via MTRR → via PAT → uncached → GOP Blt → … |
 | Ctrl+C | exit W4.efi |
 | Mouse, touchpad, touch screen | pointer for carts that use it (a cursor is drawn) |
+
+F5–F7 show the mode, resolution, scale and present path, with the average
+time to show a frame, at the bottom of the picture for 4 seconds. A choice
+that fails falls back to Blt and says so. The log records each change; the
+choice isn't saved, so pass `-mode N`, `-blt` or `-nowc` to keep one.
 
 **Keyboards.** UEFI's keyboard interface reports key presses and repeats,
 never releases. So W4.efi detaches the firmware driver from built-in PS/2
@@ -89,7 +97,12 @@ supported yet.
 - **Timing:** the TSC, measured against the firmware's Timestamp counter
   (or `Stall` when there is none), frames every 1/60 s on absolute deadlines: a timer
   event for the coarse wait (1–10 ms firmware ticks), then a spin. The
-  firmware watchdog is disarmed.
+  firmware watchdog is disarmed. When showing frames is too slow to keep
+  up (an uncached framebuffer, a slow Blt), W4.efi still runs the game
+  every 1/60 s and skips showing up to 3 frames in a row, so the game
+  keeps its speed and only the display rate drops; only more than 4
+  frames behind does it give up and slow down. The log counts the frames
+  not shown.
 - **Saves** are written 1 s after a cart changes its disk, and when
   leaving the cart; if the cart's volume is read-only they go to
   `\w4native\saves\`.

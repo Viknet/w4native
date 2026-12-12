@@ -183,8 +183,18 @@ FrameStart (
   IN UINT32  Hz
   );
 
-VOID
+BOOLEAN                                 // TRUE: late, the caller may skip showing this frame
 FrameWait (
+  VOID
+  );
+
+VOID
+FrameNoteSkip (
+  VOID
+  );
+
+UINT64
+FrameSkipCount (
   VOID
   );
 
@@ -208,6 +218,7 @@ typedef struct {
   INT32      Mode;                      // VIDEO_MODE_* or a GOP mode number
   BOOLEAN    NoWc;                      // -nowc: don't make the framebuffer write-combining
   BOOLEAN    ForceBlt;                  // -blt:  present with GOP Blt only
+  UINT32     SlowPresentMs;             // -slowpresent: add this much to every present (testing)
 } VIDEO_OPTIONS;
 
 EFI_STATUS
@@ -229,6 +240,24 @@ VOID
 VideoExplainMemoryType (
   VOID
   );                                    // MTRR / PAT details into the log (-info)
+
+VOID
+VideoChangeMode (
+  IN INT32  Step                        // F5 -1 / F6 +1
+  );
+
+VOID
+VideoCyclePath (                        // F7
+  VOID
+  );
+
+VOID
+VideoStatusText (
+  OUT CHAR8  *Line1,
+  OUT CHAR8  *Line2,
+  OUT CHAR8  *Line3,
+  IN  UINTN  Size
+  );
 
 VOID
 VideoInvalidate (
@@ -336,6 +365,22 @@ PaletteLabel (
 BOOLEAN
 PaletteHotkey (
   IN UINT32  Key                        // ] [ \\ 0 as on the desktop; TRUE if used
+  );
+
+// F5 / F6 / F7: video mode and present path, with a status overlay. TRUE if used.
+BOOLEAN
+VideoHotkey (
+  IN UINT32  Key
+  );
+
+BOOLEAN
+VideoOverlayActive (
+  VOID
+  );
+
+VOID
+UiDrawVideoOverlay (
+  IN UINT8  *Framebuffer
   );
 
 BOOLEAN

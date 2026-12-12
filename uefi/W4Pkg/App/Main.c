@@ -197,6 +197,7 @@ RunPlayer (
   Vo.Mode     = VIDEO_MODE_AUTO;
   Vo.NoWc     = FALSE;
   Vo.ForceBlt = FALSE;
+  Vo.SlowPresentMs = 0;
   for (I = FirstArg; I < ArgCount (); I++) {
     A = ArgGet (I);
     if ((AsciiStriCmp (A, "-mode") == 0) && (I + 1 < ArgCount ())) {
@@ -204,6 +205,8 @@ RunPlayer (
       Vo.Mode = AsciiStriCmp (A, "keep") == 0 ? VIDEO_MODE_KEEP : (INT32)AsciiStrDecimalToUintn (A);
     } else if (AsciiStriCmp (A, "-blt") == 0) {
       Vo.ForceBlt = TRUE;
+    } else if ((AsciiStriCmp (A, "-slowpresent") == 0) && (I + 1 < ArgCount ())) {
+      Vo.SlowPresentMs = (UINT32)AsciiStrDecimalToUintn (ArgGet (++I));
     } else if (AsciiStriCmp (A, "-nowc") == 0) {
       Vo.NoWc = TRUE;
     } else if (AsciiStriCmp (A, "-wcbsp") == 0) {

@@ -173,6 +173,59 @@ PaletteHotkey (
   }
 }
 
+STATIC UINT64  mVideoOverlayUntil;
+
+BOOLEAN
+VideoHotkey (
+  IN UINT32  Key
+  )
+{
+  if (Key & INPUT_KEY_FLAGS) {
+    return FALSE;
+  }
+
+  switch (Key >> 16) {
+    case SCAN_F5: VideoChangeMode (-1); break;
+    case SCAN_F6: VideoChangeMode (1);  break;
+    case SCAN_F7: VideoCyclePath ();    break;
+    default:      return FALSE;
+  }
+
+  FrameResync ();                        // a mode change takes a while
+  mVideoOverlayUntil = TimingNow () + TimingMsToTicks (4000);
+  return TRUE;
+}
+
+BOOLEAN
+VideoOverlayActive (
+  VOID
+  )
+{
+  return mVideoOverlayUntil != 0 && (INT64)(mVideoOverlayUntil - TimingNow ()) > 0;
+}
+
+// Bottom of the picture: mode, resolution, present path and its time (live).
+VOID
+UiDrawVideoOverlay (
+  IN UINT8  *Framebuffer
+  )
+{
+  CHAR8  L1[COLS + 1], L2[COLS + 1], L3[COLS + 1];
+
+  if (!VideoOverlayActive ()) {
+    mVideoOverlayUntil = 0;
+    return;
+  }
+
+  VideoStatusText (L1, L2, L3, sizeof (L1));
+  UiTarget (Framebuffer);
+  UiRect (0, 132, 160, 28, 1, 4);
+  UiText (L1, 1, 134, 4, 0);
+  UiText (L2, 1, 142, 4, 0);
+  UiText (L3, 1, 150, 4, 0);
+  UiTarget (NULL);
+}
+
 BOOLEAN
 PaletteOverlayActive (
   VOID

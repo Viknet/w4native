@@ -37,7 +37,9 @@ typedef struct {
   UINT8      Frame[FB_BYTES];           // last composited frame (for the pause menu)
   UINT8      Scratch[FB_BYTES];         // frame + overlays
   INPUT_STATE  In;
-  UINT8      Ignore[4];                 // buttons held since the menu / picker: ignored until released
+  UINT8      Ignore[4];
+  BOOLEAN    SkipPresent;               // behind schedule: run the game, don't show this frame
+  UINT8      Skipped;                   // frames not shown in a row                 // buttons held since the menu / picker: ignored until released
 } SESSION;
 
 STATIC SESSION  mS;
@@ -237,10 +239,16 @@ PlayComposite (
 
   CopyMem (mS.CartPalette, Palette, sizeof (mS.CartPalette));
   CopyMem (mS.Frame, Framebuffer, FB_BYTES);
+  if (mS.SkipPresent) {
+    FrameNoteSkip ();
+    return;
+  }
+
   PaletteApply (Palette, Display);
-  if (PaletteOverlayActive () || mS.In.MouseSeen) {
+  if (PaletteOverlayActive () || VideoOverlayActive () || mS.In.MouseSeen) {
     CopyMem (mS.Scratch, Framebuffer, FB_BYTES);
     UiDrawPaletteOverlay (mS.Scratch);
+    UiDrawVideoOverlay (mS.Scratch);
     if (mS.In.MouseSeen) {
       UiDrawCursor (mS.Scratch, mS.In.MouseX, mS.In.MouseY);
     }
@@ -323,7 +331,9 @@ PlayCart (
   SetMem (mS.Ignore, sizeof (mS.Ignore), 0xFF);   // the button that chose the cart
   FrameStart (60);
   for ( ; ;) {
-    FrameWait ();
+    // Late (slow display): still run the game, skip showing up to 3 frames in a row.
+    mS.SkipPresent = FrameWait () && mS.Skipped < 3;
+    mS.Skipped     = mS.SkipPresent ? mS.Skipped + 1 : 0;
     InputPoll (&mS.In);
     if (mS.In.Quit) {
       Result = MenuExit;
@@ -336,7 +346,7 @@ PlayCart (
         continue;
       }
 
-      if (PaletteHotkey (Key)) {
+      if (PaletteHotkey (Key) || VideoHotkey (Key)) {
         continue;
       }
 
