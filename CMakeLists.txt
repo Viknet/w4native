@@ -12,6 +12,14 @@ if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif ()
 
+# No fused multiply-add: ARM (and x86 with -march=native) would otherwise fuse
+# a*b+c in the APU's float math and change the audio, so hashes and sound
+# would differ between machines. Also at link time, for LTO code generation.
+if (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-ffp-contract=off)
+    add_link_options(-ffp-contract=off)
+endif ()
+
 # LTO in release builds
 if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     include(CheckIPOSupported)
