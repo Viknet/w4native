@@ -2086,6 +2086,30 @@ _   (PushRegister (o, type));
     _catch: return result;
 }
 
+// w4native addition: "select t" (0x1c, from the reference-types proposal) is
+// "select" with its result type spelled out: a vector of exactly one value
+// type. Compilers that emit typed select for numbers (franca, for one) would
+// otherwise fail to compile.
+static
+M3Result  Compile_SelectTyped  (IM3Compilation o, m3opcode_t i_opcode)
+{
+    M3Result result = m3Err_none;
+
+    u32 count;
+_   (ReadLEB_u32 (& count, & o->wasm, o->wasmEnd));
+    _throwif (m3Err_typeMismatch, count != 1);
+
+    i8 valueType;
+_   (ReadLEB_i7 (& valueType, & o->wasm, o->wasmEnd));
+    u8 type;
+_   (NormalizeType (& type, valueType));
+
+    _throwif (m3Err_typeMismatch, GetStackTypeFromTop (o, 1) != type);
+_   (Compile_Select (o, 0x1b));
+
+    _catch: return result;
+}
+
 static
 M3Result  Compile_Drop  (IM3Compilation o, m3opcode_t i_opcode)
 {
@@ -2311,7 +2335,8 @@ const M3OpInfo c_operations [] =
     M3OP( "drop",               -1, none,   d_emptyOpList,                      Compile_Drop ),         // 0x1a
     M3OP( "select",             -2, any,    d_emptyOpList,                      Compile_Select  ),      // 0x1b
 
-    M3OP_RESERVED,  M3OP_RESERVED, M3OP_RESERVED, M3OP_RESERVED,                                        // 0x1c...0x1f
+    M3OP( "select",             -2, any,    d_emptyOpList,                      Compile_SelectTyped ),  // 0x1c (w4native)
+    M3OP_RESERVED, M3OP_RESERVED, M3OP_RESERVED,                                                        // 0x1d...0x1f
 
     M3OP( "local.get",          1,  any,    d_emptyOpList,                      Compile_GetLocal ),     // 0x20
     M3OP( "local.set",          1,  none,   d_emptyOpList,                      Compile_SetLocal ),     // 0x21

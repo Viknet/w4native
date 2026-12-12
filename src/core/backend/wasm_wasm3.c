@@ -228,8 +228,13 @@ void w4_wasmLoadModule (const uint8_t* wasmBuffer, int byteLength) {
     }
 #endif
 
-    m3_FindFunction(&start, runtime, "start");
-    m3_FindFunction(&update, runtime, "update");
+    // w4native: a missing start/update is fine, but one wasm3 cannot compile
+    // (an unsupported instruction) stops the cart with the reason instead of
+    // leaving it silently doing nothing.
+    M3Result found = m3_FindFunction(&start, runtime, "start");
+    if (found != m3Err_functionLookupFailed) check(found);
+    found = m3_FindFunction(&update, runtime, "update");
+    if (found != m3Err_functionLookupFailed) check(found);
 
     // First call wasm built-in start
     check(m3_RunStart(module));

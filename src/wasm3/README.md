@@ -13,6 +13,11 @@ Changes, marked `w4native` in the source:
   AssemblyScript's array loops never ended (the tankle cart hung at load).
   `br_if` already did this; current upstream wasm3 does the same for `br`.
   Test cart: `tests/carts/loop-params.wasm`.
+- `m3_compile.c`, `Compile_SelectTyped`: typed `select` (opcode `0x1c`,
+  `select t` from the reference-types proposal) compiles like `select`.
+  wasm3 had no entry for it, so carts whose compiler emits it (franca: the
+  mandelbrot cart on wasm4.org) failed to compile `update` and showed
+  nothing. Test cart: `tests/carts/typed-select.wasm`.
 - `m3_exec.h`, `op_Loop`, and `m3_compile.c` (definitions): every loop
   iteration checks `w4n_interrupt`; when the host sets it, the cart traps
   with `w4n_errInterrupted`. W4.efi uses it to stop carts that hang.
