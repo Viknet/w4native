@@ -1,14 +1,15 @@
 # w4native for UEFI (`W4.efi`)
 
 `W4.efi` plays WASM-4 carts on a PC with no operating system: it is a
-UEFI application, booted from a USB stick or started from the UEFI Shell.
+UEFI application, booted from a USB stick through the small launcher that
+comes with it (or from a UEFI Shell, or as a boot entry of its own).
 It uses the same upstream core and wasm3 interpreter as the desktop build,
 and reproduces its golden hashes. x86-64 only, no sound yet.
 
 ## USB stick
 
 ```sh
-scripts/build-uefi.sh -b RELEASE          # first run fetches EDK2 (~400 MB)
+make uefi                                 # needs clang and lld
 scripts/make-stick.sh ~/w4stick ~/my-carts/
 ```
 
@@ -17,25 +18,42 @@ then boot the PC from it (boot menu key, often F12, F11 or Esc).
 **Secure Boot must be off.**
 
 ```
-\EFI\BOOT\BOOTX64.EFI     W4.efi (or the UEFI Shell with --shell)
+\EFI\BOOT\BOOTX64.EFI     the launcher (or W4.efi itself with --direct)
+\W4.efi                   the player
+\W4.args                  optional: the launcher's A key prefills these arguments
 \carts\*.wasm             listed by the cart picker
 \carts\*.disk             saves, next to their cart
 \w4native\palettes\*.hex  display palettes
+\w4native\options.txt     optional: arguments for W4.efi when it is started without any
 \w4native\w4native.log    written on exit: what W4.efi found and did
 ```
+
+**The launcher** lists the folders and `.efi` programs of the stick.
+Enter opens a folder or runs a program; **A** runs it with arguments
+(prefilled from `NAME.args` next to `NAME.efi`), Backspace goes up. When
+the program exits, the list comes back. It also has entries to leave for
+the firmware's boot menu, reboot and power off.
 
 Carts are listed from `\carts\` on every FAT volume the firmware can read,
 and from the folder W4.efi is in. A cart bundled into `W4.efi` (upstream
 `w4 bundle`, or appended as described in the desktop README) starts
 directly without the picker.
 
-## Running from the UEFI Shell
+## Options
+
+Given with the launcher's **A** key, in `\w4native\options.txt` (its first
+line that is not empty or a `#` comment, used when W4.efi starts without
+arguments), or on a UEFI Shell command line:
 
 ```
 W4.efi [options] [cart.wasm]
 W4.efi -headless cart.wasm [-frames N] [-input script.txt] [-every K] [-out file]
+W4.efi -batch FILE        one -headless (or -version) command line per line of FILE
 W4.efi -version
 ```
+
+Paths without a volume are on the boot volume (`carts\x.wasm`); `volN:\...`
+names another FAT volume.
 
 | Option | |
 |---|---|
@@ -47,6 +65,7 @@ W4.efi -version
 | `-nowc` | don't make the framebuffer write-combining |
 | `-slowpresent MS` | add MS to every frame shown (testing frame skipping) |
 | `-wcbsp`, `-wcdebug` | write-combining on this CPU only / trace its steps on screen |
+| `-poweroff` | switch the machine off when done (with `-headless` / `-batch`) |
 | `-info` | more detail in the log: GOP modes, MTRR and PAT state, and a keyboard test (each keyboard is detached for 4 s while the screen asks for key presses) |
 
 `-headless` prints the same `W4HASH` line as `w4native-headless`;
@@ -112,23 +131,34 @@ supported yet.
 - **Hung carts:** a cart whose code runs 10 s without finishing a frame
   (or its start) is stopped and reported like a trap. When a frame has
   already taken over 1 s, pressing Esc or the pad's Start / Back stops it
-  at once. wasm3 checks a stop flag on every loop iteration (a small patch,
+  at once. wasm3 checks a stop flag on every loop iteration (a small change,
   see `src/wasm3/README.md`); a timer sets it. The log also records the
   cart's average and worst time per frame.
 
 ## Development
 
 ```sh
-scripts/build-uefi.sh            # DEBUG build; EDK2_DIR=... reuses an edk2 checkout
-scripts/build-uefi.sh shell      # the UEFI Shell, for the tests
-tests/run-uefi.sh                # golden hashes in QEMU/OVMF (~20 s)
-scripts/run-uefi.sh -g -u        # QEMU window with USB keyboard/mouse/tablet; args go to W4.efi
+make uefi                        # build/uefi/W4.efi and Launcher.efi (clang + lld)
+make test-uefi                   # golden hashes in QEMU/OVMF: W4.efi boots with a -batch run
+scripts/run-uefi.sh -g -u        # QEMU window with the launcher; USB keyboard/mouse/tablet
+scripts/run-uefi.sh -g -a [args] # W4.efi booted directly; args go to options.txt
 ```
 
 `run-uefi.sh` needs QEMU, OVMF and mtools. On some hosts OVMF hangs
 in early boot under KVM now and then; the test retries, and `NOKVM=1`
 uses software emulation instead.
 
-Sources are in `uefi/W4Pkg/`: `W4Core` builds the upstream core and wasm3,
-`Libc` is the small freestanding C library they need (with a few musl math
-functions), `App` is the player.
+Sources:
+- `uefi/app/`: the player.
+- `uefi/launcher/`: the launcher.
+- `uefi/include/efi.h`: UEFI types, tables and protocols, written from the
+  UEFI specification. They use the usual `EFI_*` / `gEfi*Guid` names.
+- `uefi/rt/`: the library functions both programs use (print, strings,
+  memory, CPU instructions, SetJump/LongJump, device paths) and the entry
+  point.
+- `src/libc` (shared with the Linux build) gives the core and wasm3 their C
+  library; `src/libc/uefi` connects it to the firmware.
+
+The build targets `x86_64-unknown-windows` (the UEFI calling convention
+and PE format) and links with `lld-link /subsystem:efi_application`; no
+EDK2, Python or assembler is involved.

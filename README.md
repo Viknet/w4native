@@ -3,19 +3,20 @@
 [![build](https://github.com/Viknet/w4native/actions/workflows/build.yml/badge.svg)](https://github.com/Viknet/w4native/actions/workflows/build.yml)
 
 A small standalone player for [WASM-4](https://wasm4.org) fantasy-console
-carts, with no browser. It runs on Linux and macOS, on x86-64 and ARM64.
+carts, with no browser. It runs on Linux and macOS, on x86-64 and ARM64, and
+on bare PC firmware (UEFI).
 
-- **Small:** a 2.3 MB static binary, about 1–5 % of one CPU core, ~20 MB of private memory.
-- **Upstream core:** the [WASM-4 runtime core](https://github.com/aduros/wasm4/tree/main/runtimes/native) and the [wasm3](https://github.com/wasm3/wasm3) interpreter, unchanged.
-- **SDL3 frontend:** integer scaling, HiDPI, fullscreen, audio, up to 4 gamepads with hot-plug, savestates, screenshots.
+- **Small and self-contained:** on Linux a ~180 KB static binary with no library dependencies at all, not even libc; it runs on any distribution.
+- **Upstream core:** the [WASM-4 runtime core](https://github.com/aduros/wasm4/tree/main/runtimes/native) and the [wasm3](https://github.com/wasm3/wasm3) interpreter, included in this repository (wasm3 with two small fixes, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **Own platform layers:** Wayland or X11 and PipeWire, PulseAudio or ALSA on Linux; AppKit and Core Audio on macOS. Integer scaling, HiDPI, fullscreen, audio, up to 4 gamepads with hot-plug, savestates, screenshots.
 - **Display palettes:** swap the 4 colours on the fly; 140 palettes from [Lospec](https://lospec.com/palette-list/) are included.
 - **Bundled carts:** boots carts bundled with `w4 bundle`.
-- **UEFI build:** `W4.efi` boots carts on a PC from a USB stick, with no operating system (x86-64, no sound yet). See [docs/UEFI.md](docs/UEFI.md).
+- **UEFI build:** `W4.efi` boots carts on a PC from a USB stick, with no operating system (x86-64, no sound yet), with a small launcher to browse the stick. See [docs/UEFI.md](docs/UEFI.md).
 
 ## Usage
 
 ```
-w4native cart.wasm [--scale N] [--fullscreen] [--vsync on|off|auto] [--mute]
+w4native cart.wasm [--scale N] [--fullscreen] [--mute]
                    [--palettes DIR] [--palette NAME]
 w4native -          # read the cart from stdin
 w4native            # run the cart bundled into the executable
@@ -35,13 +36,14 @@ w4native            # run the cart bundled into the executable
 | \ | reverse the palette's colour order |
 | 0 | back to the cart's own palette |
 
-- **Saves:** a cart's 1 KiB disk is saved as `<cart>.disk` next to the cart. For bundled carts it goes in the per-user data directory instead.
+- **Saves:** a cart's 1 KiB disk is saved as `<cart>.disk` next to the cart. For bundled carts it goes in the per-user data directory instead (`~/.local/share/w4native` on Linux).
 - **Palettes:**
   - They're read from `--palettes DIR`, the `W4N_PALETTES` environment variable, or the `palettes/` folder installed with w4native.
   - A palette file holds exactly four `RRGGBB` lines; line 1 becomes WASM-4 colour 1.
   - `--palette NAME` (a file name without `.hex`) picks one at start.
   - A palette changes only what's displayed: the cart, its saves and savestates are untouched.
-- **Pacing:** on a ~60 Hz display, frames follow vsync. Otherwise a 60 Hz timer drives them. `--vsync` overrides this.
+- **Pacing:** a 60 Hz timer drives the game; the picture is shown when the display is ready for it.
+- **Linux environment variables:** `W4N_VIDEO=wayland|x11` and `W4N_AUDIO=pulse|alsa|none` pick the backend (default: Wayland, then X11; PulseAudio protocol, then ALSA); `W4N_DEBUG=1` logs what was chosen. On GNOME, which only draws window frames for programs using libdecor, the window has no title bar; F11 and the keys work as usual.
 
 ## Downloads
 
@@ -49,36 +51,34 @@ Builds for Linux (x86-64, arm64), macOS (universal) and UEFI are on the [Release
 
 ## Building
 
-You need CMake ≥ 3.20, a C11 compiler and Git. For the default build, also install SDL3 ≥ 3.2 (`sdl3` on Arch, `libsdl3-dev` on Debian/Ubuntu, `brew install sdl3` on macOS).
+Everything is in this repository: no submodules, nothing downloaded, no libraries to install.
+
+- **Linux:** a C compiler (gcc or clang) and GNU make. The repository's own small libc is used, so no glibc, musl or kernel headers are needed.
+- **macOS:** the Xcode command line tools (`xcode-select --install`).
+- **UEFI:** clang and lld, on any host. QEMU, OVMF and mtools for the UEFI test.
 
 ```
 git clone https://github.com/Viknet/w4native
 cd w4native
 
-cmake -S . -B build
-cmake --build build -j
-ctest --test-dir build          # golden-hash test
-build/w4native tests/carts/watris.wasm
+make -j                 # build/<arch>/w4native and w4native-headless (macOS: build/macos/w4native.app)
+make test               # golden-hash test
+build/x86_64/w4native tests/carts/watris.wasm
+
+make install            # Linux: PREFIX=/usr/local, DESTDIR=... supported
+make uefi               # build/uefi/W4.efi and Launcher.efi
+make test-uefi          # golden-hash test of W4.efi in QEMU
+make stick              # build/stick: files for a bootable USB stick
 ```
 
-**Portable release build.** This build links SDL 3.4.20 statically from a submodule. On Linux the binary needs only glibc; SDL loads X11 or Wayland and PipeWire, PulseAudio or ALSA at run time.
+- **Cross-compiling Linux binaries:** `make TARGET=aarch64-linux-gnu CC=clang` (needs lld).
+- **macOS:** the app is universal (arm64 and x86_64) for macOS 11 and later.
 
-```
-git submodule update --init --depth 1 third_party/SDL
-cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=MinSizeRel -DW4N_SYSTEM_SDL3=OFF
-cmake --build build-rel -j --target w4native
-cmake --install build-rel --prefix /usr/local     # optional
-```
-
-- **macOS:** the build produces `w4native.app`, with the palettes inside the bundle. Add `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"` for a universal binary.
-- **Headless runner:** `-DW4N_SDL3=OFF` builds only `w4native-headless`.
-- **Build types:** `Debug` builds also log diagnostics (renderer, pacing mode, gamepad assignment).
-
-Tested so far on Linux x86-64 (X11 and Wayland). The Linux ARM64 and macOS builds use the same code but haven't been tried on real hardware yet.
+Tested so far on Linux x86-64 (Wayland and X11, PipeWire and ALSA) and on a PC with the UEFI build. The macOS build hasn't been tried on a Mac yet beyond CI.
 
 ## Tests
 
-`w4native-headless` runs a cart deterministically, without a window or audio, and hashes every video frame and all audio output. `tests/run.sh` runs the carts in `tests/carts/` for 1500 frames with scripted input from `tests/input/`, then compares the hashes with `tests/golden/hashes.txt`. The hashes match across GCC and Clang, at every optimization level, with or without LTO.
+`w4native-headless` runs a cart deterministically, without a window or audio, and hashes every video frame and all audio output. `tests/run.sh` runs the carts in `tests/carts/` for 1500 frames with scripted input from `tests/input/`, then compares the hashes with `tests/golden/hashes.txt`. The hashes match across GCC and Clang, x86-64 and ARM64, Linux, macOS and UEFI.
 
 To rebuild the test carts from the upstream examples, run `scripts/build-carts.sh` (needs clang and wasm-ld).
 
@@ -86,6 +86,6 @@ To rebuild the test carts from the upstream examples, run `scripts/build-carts.s
 
 w4native is released under the [ISC License](LICENSE), the same licence as WASM-4. It's as permissive as MIT: the only condition is to keep the copyright notice.
 
-Third-party code (the WASM-4 core, wasm3, SDL3 and the code bundled in SDL) and the Lospec palettes are covered by their own permissive licences or credits; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [palettes/CREDITS.md](palettes/CREDITS.md). Ship `THIRD_PARTY_NOTICES.md` with any binary you distribute.
+Third-party code (the WASM-4 core, wasm3 and musl's math functions) and the Lospec palettes are covered by their own permissive licences or credits; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [palettes/CREDITS.md](palettes/CREDITS.md). Ship `THIRD_PARTY_NOTICES.md` with any binary you distribute.
 
 w4native is an independent project, not affiliated with WASM-4.

@@ -30,56 +30,35 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    # Debian 12 (glibc 2.36): the binary runs on distributions from 2023 on.
-    container: debian:bookworm
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
-      - name: Install build dependencies
-        run: |
-          apt-get update
-          # SDL loads X11 / Wayland / PipeWire / PulseAudio / ALSA at run time;
-          # their headers must be present at build time for SDL to support them.
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential cmake pkg-config file \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
-            libxss-dev libxtst-dev libxkbcommon-dev \
-            libwayland-dev wayland-protocols libdecor-0-dev \
-            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
-            libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev
-
       - uses: actions/checkout@v7
 
-      - name: Fetch submodules
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git submodule update --init --depth 1 third_party/SDL
+      # Only a C compiler and make: the binaries use the repository's own libc
+      # and talk to Wayland/X11/PulseAudio/ALSA themselves.
+      - name: Build
+        run: make -j"$(nproc)" BUILD=build/out player headless
 
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=MinSizeRel -DW4N_SYSTEM_SDL3=OFF
-
-      - name: Check SDL backends
+      - name: Check that the binaries are static
         run: |
-          cfg=$(find build -name SDL_build_config.h | head -1)
-          for d in VIDEO_DRIVER_X11 VIDEO_DRIVER_WAYLAND AUDIO_DRIVER_PIPEWIRE AUDIO_DRIVER_PULSEAUDIO AUDIO_DRIVER_ALSA; do
-            grep -q "^#define SDL_$d 1" "$cfg" || { echo "::error::SDL built without $d"; exit 1; }
+          for b in build/out/w4native build/out/w4native-headless; do
+            file "$b"
+            if readelf -lW "$b" | grep -q INTERP || readelf -dW "$b" | grep -q NEEDED; then
+              echo "::error::$b is dynamically linked"; exit 1
+            fi
           done
 
-      - name: Build
-        run: cmake --build build -j"$(nproc)"
-
       - name: Test (golden hashes)
-        run: ctest --test-dir build --output-on-failure
+        run: make BUILD=build/out test
 
       - name: Package
         run: |
-          V=$(sed -n 's/^project(w4native VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          V=$(sed -n 's/^VERSION *:= *//p' Makefile)
           D=w4native-$V-linux-${{ matrix.arch }}
           mkdir -p dist "$D/palettes"
-          cp build/w4native "$D/"
+          cp build/out/w4native "$D/"
           cp palettes/*.hex palettes/CREDITS.md "$D/palettes/"
           cp README.md LICENSE THIRD_PARTY_NOTICES.md "$D/"
-          file "$D/w4native"
-          ldd "$D/w4native"
           tar -czf "dist/$D.tar.gz" "$D"
 
       - uses: actions/upload-artifact@v7
@@ -91,36 +70,36 @@ jobs:
   macos:
     name: macOS universal
     runs-on: macos-15
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - name: Fetch submodules
-        run: |
-          git submodule update --init --depth 1 third_party/SDL
-
-      - name: Configure
-        run: >
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=MinSizeRel -DW4N_SYSTEM_SDL3=OFF
-          -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
-
       - name: Build
-        run: cmake --build build -j"$(sysctl -n hw.ncpu)"
+        run: make -j"$(sysctl -n hw.ncpu)" player headless
+
+      - name: Check the linked libraries
+        run: |
+          B=build/macos/w4native.app/Contents/MacOS/w4native
+          lipo -info "$B"
+          otool -L "$B"
+          # Only libSystem, the Objective-C runtime and system frameworks.
+          if otool -L "$B" | tail -n +2 | grep -vE '^\s*(/usr/lib/libSystem\.|/usr/lib/libobjc\.|/System/Library/Frameworks/)'; then
+            echo "::error::unexpected library"; exit 1
+          fi
 
       - name: Test (golden hashes)
-        run: ctest --test-dir build --output-on-failure
+        run: make test
 
       - name: Package
         run: |
-          V=$(sed -n 's/^project(w4native VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          V=$(sed -n 's/^VERSION *:= *//p' Makefile)
           D=w4native-$V-macos-universal
           mkdir -p dist "$D"
-          cp -R build/w4native.app "$D/"
+          cp -R build/macos/w4native.app "$D/"
           # Ad-hoc signature over the whole bundle (palettes included). Not
           # notarized: the first launch needs right-click > Open.
           codesign --force --deep --sign - "$D/w4native.app"
           codesign --verify --deep --strict "$D/w4native.app"
-          lipo -info "$D/w4native.app/Contents/MacOS/w4native"
           cp README.md LICENSE THIRD_PARTY_NOTICES.md "$D/"
           ditto -c -k --keepParent "$D" "dist/$D.zip"
 
@@ -133,16 +112,14 @@ jobs:
   uefi:
     name: UEFI x86-64
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install build and test dependencies
+      - name: Install build and test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential uuid-dev nasm acpica-tools python3 cmake \
-            qemu-system-x86 ovmf mtools zip
+          sudo apt-get install -y --no-install-recommends clang lld qemu-system-x86 ovmf mtools zip
 
       - name: Enable KVM
         run: |
@@ -151,28 +128,20 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: Cache EDK2 (checkout and BaseTools)
-        uses: actions/cache@v6
-        with:
-          path: third_party/edk2
-          key: edk2-${{ hashFiles('scripts/build-uefi.sh') }}-ubuntu-24.04
-
-      - name: Build W4.efi and the UEFI Shell
-        run: |
-          scripts/build-uefi.sh -b RELEASE
-          scripts/build-uefi.sh shell
+      - name: Build W4.efi and the launcher
+        run: make -j"$(nproc)" uefi
 
       - name: Test (golden hashes in QEMU)
-        run: tests/run-uefi.sh build-uefi/Build/W4Pkg/RELEASE_GCC/X64/W4.efi
+        run: make test-uefi
 
       - name: Package
         run: |
-          V=$(sed -n 's/^project(w4native VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          V=$(sed -n 's/^VERSION *:= *//p' Makefile)
           D=w4native-$V-uefi-x86_64
           mkdir -p dist
-          cp build-uefi/Build/W4Pkg/RELEASE_GCC/X64/W4.efi dist/W4.efi
-          # A stick folder: W4.efi as \EFI\BOOT\BOOTX64.EFI, palettes, notices,
-          # and the WASM-4 example carts.
+          cp build/uefi/W4.efi build/uefi/Launcher.efi dist/
+          # A stick folder: the launcher as \EFI\BOOT\BOOTX64.EFI, W4.efi in the
+          # root, palettes, notices and the WASM-4 example carts.
           scripts/make-stick.sh "$D" tests/carts/watris.wasm tests/carts/platformer-test.wasm \
             tests/carts/multiplayer.wasm tests/carts/sound-demo.wasm
           cp README.md "$D/w4native/"
@@ -197,10 +166,9 @@ jobs:
 
       - name: Check the tag against the version
         run: |
-          V=$(sed -n 's/^project(w4native VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
-          U=$(sed -n 's/^#define W4_VERSION *"\(.*\)"/\1/p' uefi/W4Pkg/App/W4.h)
-          [[ "$GITHUB_REF_NAME" == "v$V" && "$U" == "$V" ]] || {
-            echo "::error::tag $GITHUB_REF_NAME, CMakeLists.txt $V, W4.h $U: they must match"; exit 1; }
+          V=$(sed -n 's/^VERSION *:= *//p' Makefile)
+          [[ "$GITHUB_REF_NAME" == "v$V" ]] || {
+            echo "::error::tag $GITHUB_REF_NAME, Makefile VERSION $V: they must match"; exit 1; }
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
       - uses: actions/download-artifact@v8
@@ -220,10 +188,11 @@ jobs:
 
           | File | |
           |---|---|
-          | \`w4native-$VERSION-linux-x86_64.tar.gz\`, \`-linux-arm64.tar.gz\` | Linux desktop player (glibc 2.34+, X11 or Wayland). Unpack and run \`./w4native cart.wasm\`. |
+          | \`w4native-$VERSION-linux-x86_64.tar.gz\`, \`-linux-arm64.tar.gz\` | Linux desktop player: one static binary for any distribution (Wayland or X11; PipeWire, PulseAudio or ALSA). Unpack and run \`./w4native cart.wasm\`. |
           | \`w4native-$VERSION-macos-universal.zip\` | macOS 11+ app (Apple silicon and Intel). Not notarized: the first time, right-click the app and choose Open. |
           | \`w4native-$VERSION-uefi-x86_64.zip\` | Bootable USB stick contents: unzip to the root of a FAT32 stick, turn Secure Boot off, boot it. See \`w4native/UEFI.md\` inside. |
-          | \`W4.efi\` | The UEFI player alone, for the UEFI Shell or your own boot setup. |
+          | \`W4.efi\` | The UEFI player alone, for your own boot setup. |
+          | \`Launcher.efi\` | The stick's file browser and program launcher alone. |
           | \`SHA256SUMS.txt\` | Checksums. |
 
           EOF

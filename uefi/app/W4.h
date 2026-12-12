@@ -8,7 +8,11 @@
 
 #include "efi.h"
 
-#define W4_VERSION  "0.2.1"
+#ifdef W4N_VERSION
+#define W4_VERSION  W4N_VERSION         // from the Makefile
+#else
+#define W4_VERSION  "dev"
+#endif
 
 //
 // Log.c - one log for everything: libc stdout/stderr (core and wasm3
