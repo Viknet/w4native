@@ -47,7 +47,7 @@ jobs:
             libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
             libpipewire-0.3-dev libpulse-dev libasound2-dev libdbus-1-dev libudev-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch submodules
         run: |
@@ -83,7 +83,7 @@ jobs:
           ldd "$D/w4native"
           tar -czf "dist/$D.tar.gz" "$D"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-${{ matrix.arch }}
           path: dist/*
@@ -94,7 +94,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch submodules
         run: |
@@ -126,7 +126,7 @@ jobs:
           cp README.md LICENSE THIRD_PARTY_NOTICES.md "$D/"
           ditto -c -k --keepParent "$D" "dist/$D.zip"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-universal
           path: dist/*
@@ -137,7 +137,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Fetch submodules
         run: |
@@ -159,7 +159,7 @@ jobs:
           ls -l /dev/kvm
 
       - name: Cache EDK2 (checkout and BaseTools)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: third_party/edk2
           key: edk2-${{ hashFiles('scripts/build-uefi.sh') }}-ubuntu-24.04
@@ -186,7 +186,7 @@ jobs:
           cp docs/UEFI.md "$D/w4native/UEFI.md"
           (cd "$D" && zip -r -9 "../dist/$D.zip" .)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: uefi-x86_64
           path: dist/*
@@ -200,7 +200,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check the tag against the version
         run: |
@@ -210,7 +210,7 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME, CMakeLists.txt $V, W4.h $U: they must match"; exit 1; }
           echo "VERSION=$V" >> "$GITHUB_ENV"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -227,7 +227,7 @@ jobs:
 
           | File | |
           |---|---|
-          | \`w4native-$VERSION-linux-x86_64.tar.gz\`, \`-linux-arm64.tar.gz\` | Linux desktop player (glibc 2.36+, X11 or Wayland). Unpack and run \`./w4native cart.wasm\`. |
+          | \`w4native-$VERSION-linux-x86_64.tar.gz\`, \`-linux-arm64.tar.gz\` | Linux desktop player (glibc 2.34+, X11 or Wayland). Unpack and run \`./w4native cart.wasm\`. |
           | \`w4native-$VERSION-macos-universal.zip\` | macOS 11+ app (Apple silicon and Intel). Not notarized: the first time, right-click the app and choose Open. |
           | \`w4native-$VERSION-uefi-x86_64.zip\` | Bootable USB stick contents: unzip to the root of a FAT32 stick, turn Secure Boot off, boot it. See \`w4native/UEFI.md\` inside. |
           | \`W4.efi\` | The UEFI player alone, for the UEFI Shell or your own boot setup. |

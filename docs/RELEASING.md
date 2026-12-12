@@ -5,7 +5,7 @@ every pull request:
 
 | Job | Runner | Output |
 |---|---|---|
-| Linux x86_64 / arm64 | Debian 12 container (glibc 2.36), static SDL | `w4native-V-linux-ARCH.tar.gz` |
+| Linux x86_64 / arm64 | Debian 12 container (the binary needs glibc 2.34+), static SDL | `w4native-V-linux-ARCH.tar.gz` |
 | macOS universal | macos-15, arm64 + x86_64, macOS 11+ | `w4native-V-macos-universal.zip` (ad-hoc signed `.app`) |
 | UEFI x86-64 | ubuntu-24.04, EDK2 (cached), golden test in QEMU/KVM | `W4.efi`, `w4native-V-uefi-x86_64.zip` (stick folder) |
 
