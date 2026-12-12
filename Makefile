@@ -10,6 +10,8 @@
 #   make uefi            build/uefi/W4.efi player and Launcher.efi (needs clang and lld; any host)
 #   make test-uefi       golden-hash test of W4.efi in QEMU/OVMF (needs qemu, ovmf, mtools)
 #   make stick           build/stick (STICK=DIR): files for a bootable FAT32 stick
+#   make spec-test       WebAssembly spec tests of wasm3 (SPEC="name ..."; downloads the
+#                        suite, needs wabt or wasm-tools; development only)
 #   make install         Linux: PREFIX=/usr/local (bin/, share/w4native/palettes, share/doc/w4native)
 #   make clean
 #
@@ -131,7 +133,7 @@ $(CORE_OBJ) $(COMMON_OBJ) $(LIBC_OBJ) $(PLAYER_OBJ) $(HEADLESS_OBJ) \
 $(call uobj,$(UEFI_APP_SRC) $(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC) $(UEFI_CORE_SRC) $(UEFI_LIBC_SRC)): Makefile
 
 # --- targets -----------------------------------------------------------------
-.PHONY: all player headless uefi test test-uefi stick install clean
+.PHONY: all player headless uefi test test-uefi stick spec-test install clean
 uefi: $(UEFI_BUILD)/W4.efi $(UEFI_BUILD)/Launcher.efi
 all: player headless
 headless: $(BUILD)/w4native-headless
@@ -166,6 +168,16 @@ endif
 
 test: $(BUILD)/w4native-headless
 	tests/run.sh $<
+
+# WebAssembly spec tests of wasm3 (development only: downloads the suite)
+SPEC_OBJ := $(BUILD)/obj/tests/spec/runner.o
+$(SPEC_OBJ): $(BUILD)/obj/%.o: %.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(BASE_CFLAGS) -Isrc/wasm3 -Wall -Wno-unused-parameter -MMD -c $< -o $@
+$(BUILD)/spec-runner: $(SPEC_OBJ) $(call obj,$(wildcard src/wasm3/*.c)) $(LIBC_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
+spec-test: $(BUILD)/spec-runner
+	scripts/spec-tests.sh $< $(SPEC)
 
 test-uefi: $(UEFI_BUILD)/W4.efi
 	tests/run-uefi.sh $<

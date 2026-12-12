@@ -21,3 +21,15 @@ Changes, marked `w4native` in the source:
 - `m3_exec.h`, `op_Loop`, and `m3_compile.c` (definitions): every loop
   iteration checks `w4n_interrupt`; when the host sets it, the cart traps
   with `w4n_errInterrupted`. W4.efi uses it to stop carts that hang.
+
+## Spec tests (development only)
+
+`make spec-test` runs the official WebAssembly core test suite (tag `wg-2.0`
+of the spec repository, SIMD left out) against this wasm3 with
+`tests/spec/runner.c`. The suite is not part of the repository:
+`scripts/spec-tests.sh` downloads it into `build/spec/` and converts it with
+wabt's `wast2json` and/or `wasm-tools json-from-wast`, whichever are
+installed, and runs each converted set (they encode some constructs
+differently). `make spec-test SPEC="table_grow call_indirect"` runs only
+those files; `scripts/spec-tests.sh build/x86_64/spec-runner NAME --verbose`
+lists every failure.
