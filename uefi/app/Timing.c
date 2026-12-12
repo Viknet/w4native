@@ -15,13 +15,12 @@
 **/
 #include "W4.h"
 #include "Fw.h"
-#include <Protocol/Timer.h>
-#include <Protocol/Timestamp.h>
+#include "efi.h"
 
 #define HIST_MS  40
 
 STATIC UINT64     mFreq;
-STATIC UINT64     mCalibrated, mTimestampFreq;
+STATIC UINT64     mCalibrated;
 STATIC BOOLEAN    mByTimestamp;
 STATIC UINT64     mTick100ns;
 STATIC UINT64     mGuard;                // spin for the last mGuard ticks
@@ -89,7 +88,6 @@ TimingInit (
   {
     UINT64  S0, S1, T1, Ds;
 
-    mTimestampFreq = Props.Frequency;
     S0             = Ts->GetTimestamp ();
     T0             = AsmReadTsc ();
     gBS->Stall (50000);

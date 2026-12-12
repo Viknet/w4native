@@ -12,12 +12,7 @@
 **/
 #include "W4.h"
 
-#include <Guid/FileInfo.h>
-#include <Library/DevicePathLib.h>
-#include <Protocol/LoadedImage.h>
-#include <Protocol/Shell.h>
-#include <Protocol/ShellParameters.h>
-#include <Protocol/SimpleFileSystem.h>
+#include "efi.h"
 
 #define MAX_ARGS   32
 #define PATH_MAX   512
@@ -101,6 +96,71 @@ ArgCount (
   )
 {
   return mArgc;
+}
+
+BOOLEAN
+ArgsLineIsOptions (
+  IN CONST CHAR8  *Line
+  )
+{
+  while ((*Line == ' ') || (*Line == '\t') || (*Line == '\r')) {
+    Line++;
+  }
+
+  return *Line != 0 && *Line != '#';
+}
+
+VOID
+ArgsSetLine (
+  IN CONST CHAR8  *Line
+  )
+{
+  UINTN  Start, I;
+
+  mArgc          = 0;
+  mArgv[mArgc++] = "W4.efi";
+  for (I = 0; Line[I] != 0 && mArgc < MAX_ARGS;) {
+    while ((Line[I] == ' ') || (Line[I] == '\t') || (Line[I] == '\r')) {
+      I++;
+    }
+
+    Start = I;
+    while ((Line[I] != 0) && (Line[I] != ' ') && (Line[I] != '\t') && (Line[I] != '\r')) {
+      I++;
+    }
+
+    if (I > Start) {
+      CHAR8  *Word = AllocateZeroPool (I - Start + 1);
+
+      if (Word == NULL) {
+        break;
+      }
+
+      CopyMem (Word, Line + Start, I - Start);
+      mArgv[mArgc++] = Word;
+    }
+  }
+}
+
+BOOLEAN
+ArgsTakeFlag (
+  IN CONST CHAR8  *Flag
+  )
+{
+  UINTN  I, J;
+
+  for (I = 1; I < mArgc; I++) {
+    if (AsciiStriCmp (mArgv[I], Flag) == 0) {
+      for (J = I; J + 1 < mArgc; J++) {
+        mArgv[J] = mArgv[J + 1];
+      }
+
+      mArgc--;
+      return TRUE;
+    }
+  }
+
+  return FALSE;
 }
 
 CONST CHAR8 *
@@ -547,6 +607,38 @@ FilesInit (
 
   if (mArgc == 0) {
     mArgv[mArgc++] = "W4.efi";
+  }
+
+  //
+  // Started without options (a boot entry, the launcher's Enter): take them
+  // from the first line of \w4native\options.txt that isn't empty or a # comment.
+  //
+  if (mArgc == 1) {
+    VOID   *Data;
+    CHAR8  *Text, *Line;
+    UINTN  Size, I;
+
+    if (!EFI_ERROR (FileRead ("vol0:\\w4native\\options.txt", &Data, &Size))) {
+      Text = AllocateZeroPool (Size + 1);       // NUL-terminated copy; lines are cut in place
+      if (Text != NULL) {
+        CopyMem (Text, Data, Size);
+        for (Line = Text, I = 0; I <= Size; I++) {
+          if ((Text[I] == '\n') || (Text[I] == 0)) {
+            Text[I] = 0;
+            if (ArgsLineIsOptions (Line)) {
+              ArgsSetLine (Line);               // copies the words
+              break;
+            }
+
+            Line = Text + I + 1;
+          }
+        }
+
+        FreePool (Text);
+      }
+
+      FreePool (Data);
+    }
   }
 
   return EFI_SUCCESS;

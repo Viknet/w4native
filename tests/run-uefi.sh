@@ -1,38 +1,33 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: ISC
-# Golden-hash parity for the UEFI build: boots QEMU/OVMF once, runs every cart
-# of tests/golden/hashes.txt through `W4.efi -headless` from the UEFI Shell,
-# powers off, and compares the results with the golden file.
+# Golden-hash parity for the UEFI build: boots QEMU/OVMF once with W4.efi as
+# \EFI\BOOT\BOOTX64.EFI; \w4native\options.txt makes it run every cart of
+# tests/golden/hashes.txt as a -headless batch and power off; then the
+# results are compared with the golden file.
 #
-#   tests/run-uefi.sh [W4.efi]        (needs: scripts/build-uefi.sh && scripts/build-uefi.sh shell)
+#   tests/run-uefi.sh [W4.efi]        (default build/uefi/W4.efi: make uefi)
 #   SMP=4 tests/run-uefi.sh           more CPUs (default 1)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EFI=$(realpath "${1:-$ROOT/build-uefi/Build/W4Pkg/DEBUG_GCC/X64/W4.efi}")
-SHELL_EFI="$ROOT/build-uefi/Build/Shell/RELEASE_GCC/X64/ShellPkg/Application/Shell/Shell/OUTPUT/Shell.efi"
+EFI=$(realpath "${1:-$ROOT/build/uefi/W4.efi}")
 GOLDEN="$ROOT/tests/golden/hashes.txt"
-ESP="$ROOT/build-uefi/qemu/test-esp"
+ESP="$ROOT/build/uefi/qemu/test-esp"
 
-[[ -f $SHELL_EFI ]] || { echo "missing Shell.efi: run scripts/build-uefi.sh shell" >&2; exit 1; }
-rm -rf "$ESP"; mkdir -p "$ESP/EFI/BOOT" "$ESP/carts" "$ESP/input"
-cp "$SHELL_EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
-cp "$EFI" "$ESP/W4.efi"
-{
-  printf '@echo -off\r\nfs0:\r\n'
-  while read -r cart frames _; do
-    cp "$ROOT/tests/carts/$cart.wasm" "$ESP/carts/"
-    input=""
-    if [[ -f $ROOT/tests/input/$cart.txt ]]; then
-      cp "$ROOT/tests/input/$cart.txt" "$ESP/input/"
-      input="-input input\\$cart.txt"
-    fi
-    printf 'W4.efi -headless carts\\%s.wasm -frames %s %s -out results.txt\r\n' "$cart" "$frames" "$input"
-  done < "$GOLDEN"
-  printf 'reset -s\r\n'
-} > "$ESP/startup.nsh"
+rm -rf "$ESP"; mkdir -p "$ESP/EFI/BOOT" "$ESP/carts" "$ESP/input" "$ESP/w4native"
+cp "$EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
+printf '# tests/run-uefi.sh\r\n-batch vol0:\\w4native\\batch.txt -poweroff\r\n' > "$ESP/w4native/options.txt"
+while read -r cart frames _; do
+  cp "$ROOT/tests/carts/$cart.wasm" "$ESP/carts/"
+  input=""
+  if [[ -f $ROOT/tests/input/$cart.txt ]]; then
+    cp "$ROOT/tests/input/$cart.txt" "$ESP/input/"
+    input="-input input\\$cart.txt"
+  fi
+  printf -- '-headless carts\\%s.wasm -frames %s %s -out results.txt\r\n' "$cart" "$frames" "$input"
+done < "$GOLDEN" > "$ESP/w4native/batch.txt"
 
 echo "running $(wc -l < "$GOLDEN") carts in QEMU..."
-LOG="$ROOT/build-uefi/qemu/test-console.log"
+LOG="$ROOT/build/uefi/qemu/test-console.log"
 # Some KVM hosts hang OVMF intermittently in early boot (seen with QEMU 11.1 on
 # Linux 7.3): retry when the boot manager has not spoken after 20 s.
 # NOKVM=1 uses TCG instead (slower, but boots reliably).
@@ -57,7 +52,7 @@ while read -r cart frames expected; do
   if [[ $got == "$expected" ]]; then
     echo "ok    $cart"
   else
-    echo "FAIL  $cart"; echo "  expected $expected"; echo "  got      ${got:-(nothing; see build-uefi/qemu/test-console.log)}"; fail=1
+    echo "FAIL  $cart"; echo "  expected $expected"; echo "  got      ${got:-(nothing; see build/uefi/qemu/test-console.log and build/uefi/qemu/test-esp/w4native/w4native.log)}"; fail=1
   fi
 done < "$GOLDEN"
 exit $fail

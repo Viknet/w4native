@@ -6,14 +6,7 @@
 #ifndef W4_H_
 #define W4_H_
 
-#include <Uefi.h>
-#include <Library/BaseLib.h>
-#include <Library/BaseMemoryLib.h>
-#include <Library/MemoryAllocationLib.h>
-#include <Library/PrintLib.h>
-#include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
+#include "efi.h"
 
 #define W4_VERSION  "0.2.1"
 
@@ -120,6 +113,21 @@ CONST CHAR8 *
 ArgGet (
   IN UINTN  Index
   );
+
+BOOLEAN
+ArgsLineIsOptions (
+  IN CONST CHAR8  *Line
+  );                                    // not empty, not a # comment
+
+VOID
+ArgsSetLine (
+  IN CONST CHAR8  *Line
+  );                                    // replace the arguments with "W4.efi <Line>"
+
+BOOLEAN
+ArgsTakeFlag (
+  IN CONST CHAR8  *Flag
+  );                                    // remove Flag from the arguments; TRUE if it was there
 
 //
 // Main.c - recovery from exit()/abort() inside the core or wasm3.

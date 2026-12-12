@@ -26,11 +26,7 @@
 #include "W4.h"
 #include "Fw.h"
 #include "runtime.h"
-#include <Library/IoLib.h>
-#include <Protocol/AbsolutePointer.h>
-#include <Protocol/SimplePointer.h>
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/UsbIo.h>
+#include "efi.h"
 
 #define MAX_RAW         8
 #define RING            256              // events; power of two

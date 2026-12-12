@@ -7,7 +7,7 @@
   SPDX-License-Identifier: ISC
 **/
 #include "Fw.h"
-#include <Library/DxeServicesTableLib.h>
+#include "efi.h"
 
 VOID
 LogWrite (

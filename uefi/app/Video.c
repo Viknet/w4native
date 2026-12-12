@@ -17,10 +17,7 @@
 **/
 #include "W4.h"
 #include "Fw.h"
-#include <Protocol/GraphicsOutput.h>
-#include <Protocol/EdidActive.h>
-#include <Protocol/EdidDiscovered.h>
-#include <Library/IoLib.h>
+#include "efi.h"
 
 #define SRC   160
 #define ROWB  (SRC / 4)                  // bytes per 2bpp source row

@@ -24,11 +24,7 @@
 #include "W4.h"
 #include "Fw.h"
 #include "runtime.h"
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/SimpleTextInEx.h>
-#include <Protocol/SimplePointer.h>
-#include <Protocol/AbsolutePointer.h>
-#include <Protocol/UsbIo.h>
+#include "efi.h"
 
 #define MAX_KBD       8
 #define MAX_PAD       4

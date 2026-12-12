@@ -17,14 +17,7 @@
 
 #include "W4.h"
 #include "Fw.h"
-#include <Library/DevicePathLib.h>
-#include <Library/IoLib.h>
-#include <Protocol/ComponentName.h>
-#include <Protocol/ComponentName2.h>
-#include <Protocol/LoadedImage.h>
-#include <Protocol/SimpleTextIn.h>
-#include <Protocol/SimpleTextInEx.h>
-#include <Protocol/UsbIo.h>
+#include "efi.h"
 
 #define MAX_KBD      16
 #define MAX_AGENTS   8

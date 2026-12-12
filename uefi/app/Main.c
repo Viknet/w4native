@@ -3,7 +3,12 @@
 
     W4.efi [options] [cart.wasm]             play (cart picker when no cart is given)
     W4.efi -headless cart.wasm [options]     hash run, see Headless.c
+    W4.efi -batch FILE                       one W4.efi command line per line of FILE
     W4.efi -version
+    ... -poweroff                            switch the machine off when done
+
+  Without options (started from a boot entry or the launcher) the first
+  line of \w4native\options.txt that is not empty or a # comment is used.
 
   Play options:
     -mode N|keep     GOP mode (default: the display's native mode, else the largest)
@@ -27,7 +32,7 @@
 #include "W4.h"
 #include "Fw.h"
 #include <w4libc.h>
-#include <Protocol/GraphicsOutput.h>
+#include "efi.h"
 
 #include "window.h"
 
@@ -39,6 +44,7 @@ W4_COMPOSITE_FN           gW4Composite;
 
 STATIC BASE_LIBRARY_JUMP_BUFFER  mReturn;     // back to the firmware stack
 STATIC EFI_STATUS                mResult;
+STATIC BOOLEAN                   mPowerOff;
 
 //
 // Upstream window.h contract. w4_windowBoot is never used: we drive frames.
@@ -292,6 +298,89 @@ RunPlayer (
 }
 
 STATIC
+EFI_STATUS
+RunHeadlessRecovering (
+  VOID
+  )
+{
+  EFI_STATUS  Status;
+
+  if (SetJump (&gW4Recover) == 0) {
+    gW4RecoverArmed = TRUE;
+    Status          = RunHeadless (2);
+  } else {
+    LogPrint ("error: %a\n", LogLastLine ());
+    Status = EFI_ABORTED;
+  }
+
+  gW4RecoverArmed = FALSE;
+  return Status;
+}
+
+//
+// -batch FILE: every line that isn't empty or a # comment is a W4.efi
+// command line; only -headless and -version runs are allowed there.
+//
+STATIC
+EFI_STATUS
+RunBatch (
+  IN CONST CHAR8  *Path
+  )
+{
+  VOID         *Data;
+  CHAR8        *Text, *Line;
+  UINTN        Size, I, Runs = 0;
+  EFI_STATUS   Status, Worst = EFI_SUCCESS;
+  CONST CHAR8  *Mode;
+
+  if ((Path == NULL) || EFI_ERROR (FileRead (Path, &Data, &Size))) {
+    LogPrint ("batch: cannot read %a\n", Path != NULL ? Path : "(no file given)");
+    return EFI_NOT_FOUND;
+  }
+
+  Text = AllocateZeroPool (Size + 1);
+  if (Text == NULL) {
+    FreePool (Data);
+    return EFI_OUT_OF_RESOURCES;
+  }
+
+  CopyMem (Text, Data, Size);
+  FreePool (Data);
+  for (Line = Text, I = 0; I <= Size; I++) {
+    if ((Text[I] != '\n') && (Text[I] != 0)) {
+      continue;
+    }
+
+    Text[I] = 0;
+    if (ArgsLineIsOptions (Line)) {
+      ArgsSetLine (Line);
+      Mode = ArgGet (1);
+      if (AsciiStrCmp (Mode, "-headless") == 0) {
+        Status = RunHeadlessRecovering ();
+      } else if (AsciiStrCmp (Mode, "-version") == 0) {
+        LogPrint ("w4native %a (UEFI x86-64)\n", W4_VERSION);
+        Status = EFI_SUCCESS;
+      } else {
+        LogPrint ("batch: only -headless and -version lines run: %a\n", Line);
+        Status = EFI_INVALID_PARAMETER;
+      }
+
+      if (EFI_ERROR (Status)) {
+        Worst = Status;
+      }
+
+      Runs++;
+    }
+
+    Line = Text + I + 1;
+  }
+
+  FreePool (Text);
+  LogPrint ("batch: %d runs\n", Runs);
+  return Worst;
+}
+
+STATIC
 VOID
 EFIAPI
 MainOnOwnStack (
@@ -301,17 +390,12 @@ MainOnOwnStack (
 {
   CONST CHAR8  *Mode;
 
-  Mode = ArgGet (1);
+  mPowerOff = ArgsTakeFlag ("-poweroff");
+  Mode      = ArgGet (1);
   if ((Mode != NULL) && (AsciiStrCmp (Mode, "-headless") == 0)) {
-    if (SetJump (&gW4Recover) == 0) {
-      gW4RecoverArmed = TRUE;
-      mResult         = RunHeadless (2);
-    } else {
-      LogPrint ("error: %a\n", LogLastLine ());
-      mResult = EFI_ABORTED;
-    }
-
-    gW4RecoverArmed = FALSE;
+    mResult = RunHeadlessRecovering ();
+  } else if ((Mode != NULL) && (AsciiStrCmp (Mode, "-batch") == 0)) {
+    mResult = RunBatch (ArgGet (2));
   } else if ((Mode != NULL) && (AsciiStrCmp (Mode, "-version") == 0)) {
     LogPrint ("w4native %a (UEFI x86-64)\n", W4_VERSION);
     mResult = EFI_SUCCESS;
@@ -359,5 +443,9 @@ UefiMain (
   InputShutdown ();                      // after a fatal error: reattach keyboards (no-op otherwise)
   FreePages (Stack, EFI_SIZE_TO_PAGES (STACK_SIZE));
   SaveLog ();
+  if (mPowerOff) {
+    gRT->ResetSystem (EfiResetShutdown, EFI_SUCCESS, 0, NULL);
+  }
+
   return mResult;
 }

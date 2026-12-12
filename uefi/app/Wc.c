@@ -23,7 +23,7 @@
   SPDX-License-Identifier: ISC
 **/
 #include "Fw.h"
-#include <Protocol/MpService.h>
+#include "efi.h"
 
 #define MAX_MSR_WRITES  32
 

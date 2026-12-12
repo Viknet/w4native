@@ -10,15 +10,7 @@
 #ifndef W4_FW_H_
 #define W4_FW_H_
 
-#include <PiDxe.h>                     // = Uefi.h + PI types (arch protocols, MP services)
-#include <Library/UefiLib.h>
-#include <Library/UefiBootServicesTableLib.h>
-#include <Library/UefiRuntimeServicesTableLib.h>
-#include <Library/MemoryAllocationLib.h>
-#include <Library/BaseMemoryLib.h>
-#include <Library/BaseLib.h>
-#include <Library/PrintLib.h>
-#include <Library/DevicePathLib.h>
+#include "efi.h"
 
 VOID
 EFIAPI

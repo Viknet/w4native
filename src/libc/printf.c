@@ -175,7 +175,8 @@ int vsnprintf (char* restrict buf, size_t size, const char* restrict fmt, va_lis
         if (!conv) break;
         switch (conv) {
             case 'd': case 'i': {
-                long long v = len == 2 ? va_arg(ap, long long) : len == 1 || len == 3 ? va_arg(ap, long) : va_arg(ap, int);
+                long long v = len == 2 ? va_arg(ap, long long) : len == 1 ? va_arg(ap, long)
+                            : len == 3 ? (long long)va_arg(ap, __PTRDIFF_TYPE__) : va_arg(ap, int);
                 if (len == -1) v = (short)v;
                 if (len == -2) v = (signed char)v;
                 integer(&o, s, v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v, v < 0, 10, 0);
@@ -183,7 +184,8 @@ int vsnprintf (char* restrict buf, size_t size, const char* restrict fmt, va_lis
             }
             case 'u': case 'x': case 'X': case 'o': {
                 unsigned long long v = len == 2 ? va_arg(ap, unsigned long long)
-                                     : len == 1 || len == 3 ? va_arg(ap, unsigned long) : va_arg(ap, unsigned);
+                                     : len == 1 ? va_arg(ap, unsigned long)
+                                     : len == 3 ? (unsigned long long)va_arg(ap, __SIZE_TYPE__) : va_arg(ap, unsigned);
                 if (len == -1) v = (unsigned short)v;
                 if (len == -2) v = (unsigned char)v;
                 integer(&o, s, v, 0, conv == 'u' ? 10 : conv == 'o' ? 8 : 16, conv == 'X');

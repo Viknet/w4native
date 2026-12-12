@@ -7,22 +7,23 @@
 #
 #   -g   graphical window (GTK); default -nographic (console on this terminal, Ctrl-A X quits)
 #   -u   xHCI with USB keyboard, mouse and tablet
-#   -a   direct boot: W4.efi as \EFI\BOOT\BOOTX64.EFI, no Shell, no arguments
+#   -a   direct boot: W4.efi as \EFI\BOOT\BOOTX64.EFI (arguments go to \w4native\options.txt)
 #   -s N SMP: N CPUs (default 1; on some KVM hosts OVMF intermittently hangs
 #        during early boot with more)
 #
-# The ESP folder build-uefi/qemu/esp (rebuilt each run) holds W4.efi, tests/carts
+# The ESP folder build/uefi/qemu/esp (rebuilt each run) holds W4.efi, tests/carts
 # as \carts and palettes as \w4native\palettes. It is packed into a FAT image
 # with mtools (QEMU's writable fat: folders crash when the guest creates
 # directories) and everything is copied back to the folder when QEMU exits, so
-# logs and saves written by W4.efi show up there. Without -a the UEFI Shell
-# (scripts/build-uefi.sh shell) boots and runs W4.efi.
+# logs and saves written by W4.efi show up there. Without -a the launcher
+# (make uefi) boots as \EFI\BOOT\BOOTX64.EFI; W4.efi arguments are written to
+# \w4native\options.txt (used when W4.efi starts without arguments).
 # Env: OVMF_CODE / OVMF_VARS override the firmware paths, QEMU_EXTRA adds options.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="$ROOT/build-uefi/qemu"
-EFI="$ROOT/build-uefi/Build/W4Pkg/DEBUG_GCC/X64/W4.efi"
-SHELL_EFI="$ROOT/build-uefi/Build/Shell/RELEASE_GCC/X64/ShellPkg/Application/Shell/Shell/OUTPUT/Shell.efi"
+WORK="$ROOT/build/uefi/qemu"
+EFI="$ROOT/build/uefi/W4.efi"
+LAUNCHER="$ROOT/build/uefi/Launcher.efi"
 
 GRAPHIC=0; USB=0; DIRECT=0; SMP=1; ESPDIR=""
 while getopts "guas:e:" opt; do
@@ -56,10 +57,10 @@ else
   if [[ $DIRECT -eq 1 ]]; then
     cp "$EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
   else
-    [[ -f $SHELL_EFI ]] || { echo "missing Shell.efi: run scripts/build-uefi.sh shell" >&2; exit 1; }
-    cp "$SHELL_EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
-    printf '@echo -off\r\nfs0:\r\nW4.efi %s\r\n' "$*" > "$ESP/startup.nsh"
+    [[ -f $LAUNCHER ]] || { echo "missing $LAUNCHER: run make uefi" >&2; exit 1; }
+    cp "$LAUNCHER" "$ESP/EFI/BOOT/BOOTX64.EFI"
   fi
+  [[ $# -gt 0 ]] && printf '%s\r\n' "$*" > "$ESP/w4native/options.txt"
 fi
 
 cp "$OVMF_VARS" "$WORK/OVMF_VARS.fd"          # fresh NVRAM every run

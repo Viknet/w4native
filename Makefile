@@ -7,11 +7,12 @@
 #                        macOS: w4native.app, universal (arm64 + x86_64), macOS 11+
 #   make headless        w4native-headless (golden hashes, scripted runs)
 #   make test            golden-hash test with the headless runner
+#   make uefi            uefi/W4.efi player (needs clang and lld; any host)
 #   make install         Linux: PREFIX=/usr/local (bin/, share/w4native/palettes, share/doc/w4native)
 #   make clean
 #
 # Variables: CC (default cc), OPT (default -O2), BUILD (output directory),
-# TARGET (Linux: clang cross target, e.g. aarch64-linux-gnu).
+# TARGET (Linux: clang cross target, e.g. aarch64-linux-gnu), UEFI_CC (default clang).
 
 .DEFAULT_GOAL := all
 CC      ?= cc
@@ -92,8 +93,37 @@ $(BUILD)/obj/%.o: %.m
 	@mkdir -p $(dir $@)
 	$(CC) $(COMMON_CFLAGS) -fobjc-arc -MMD -c $< -o $@
 
+# --- UEFI (x86-64): clang + lld-link, own headers and runtime -----------------
+UEFI_CC     ?= clang
+UEFI_BUILD  := build/uefi
+UEFI_CFLAGS := --target=x86_64-unknown-windows -std=gnu11 $(OPT) $(FP_FLAGS) -ffreestanding -fshort-wchar \
+               -mno-red-zone -mno-stack-arg-probe -fno-stack-protector -ffunction-sections -fdata-sections \
+               -nostdinc -Isrc/libc/include -Iuefi/include
+UEFI_LDFLAGS := --target=x86_64-unknown-windows -nostdlib -fuse-ld=lld -Wl,-subsystem:efi_application \
+                -Wl,-entry:_ModuleEntryPoint -Wl,-opt:ref -Wl,-debug:none
+UEFI_APP_SRC := $(wildcard uefi/app/*.c)
+UEFI_RT_SRC  := $(wildcard uefi/rt/*.c)
+UEFI_LIBC_SRC := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
+                 $(wildcard src/libc/musl/*.c) src/libc/uefi/alloc.c src/libc/uefi/sys.c
+UEFI_CORE_SRC := $(CORE_SRC) src/common/bundle.c src/common/hashrun.c src/common/palette.c
+uobj = $(patsubst %.c,$(UEFI_BUILD)/obj/%.o,$(1))
+
+$(call uobj,$(UEFI_APP_SRC) $(UEFI_RT_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(UEFI_CC) $(UEFI_CFLAGS) -DW4N_VERSION=\"$(VERSION)\" -Iuefi/app -Isrc/core -Isrc/common -Wall -Wno-unused-parameter -MMD -c $< -o $@
+$(call uobj,$(UEFI_CORE_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(UEFI_CC) $(UEFI_CFLAGS) -Isrc/core -Isrc/wasm3 -Isrc/common -w -MMD -c $< -o $@
+$(call uobj,$(UEFI_LIBC_SRC)): $(UEFI_BUILD)/obj/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(UEFI_CC) $(UEFI_CFLAGS) -fno-builtin -w -MMD -c $< -o $@
+
+$(UEFI_BUILD)/W4.efi: $(call uobj,$(UEFI_APP_SRC) $(UEFI_RT_SRC) $(UEFI_CORE_SRC) $(UEFI_LIBC_SRC))
+	$(UEFI_CC) $(UEFI_LDFLAGS) -o $@ $^
+
 # --- targets -----------------------------------------------------------------
-.PHONY: all player headless test install clean
+.PHONY: all player headless uefi test install clean
+uefi: $(UEFI_BUILD)/W4.efi
 all: player headless
 headless: $(BUILD)/w4native-headless
 
@@ -131,4 +161,4 @@ test: $(BUILD)/w4native-headless
 clean:
 	rm -rf build
 
--include $(shell find $(BUILD)/obj -name '*.d' 2>/dev/null)
+-include $(shell find $(BUILD)/obj $(UEFI_BUILD)/obj -name '*.d' 2>/dev/null)

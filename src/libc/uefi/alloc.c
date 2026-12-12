@@ -2,9 +2,7 @@
 // malloc family on top of the UEFI pool (boot services), with a header for
 // realloc. Payloads are 16-byte aligned: GCC assumes that of malloc on x86-64
 // and may use aligned SSE moves on them, while the pool only aligns to 8.
-#include <Uefi.h>
-#include <Library/BaseMemoryLib.h>
-#include <Library/MemoryAllocationLib.h>
+#include "efi.h"
 
 typedef __SIZE_TYPE__ size_t;
 

@@ -3,7 +3,7 @@
 // ceil/floor/trunc/rint/powf come from musl (musl/).
 #include <math.h>
 
-// Explicit instructions and bit operations: under EDK2's flags GCC may lower
+// Explicit instructions and bit operations: with -fno-builtin a compiler may lower
 // the __builtin_ forms back into calls to these very functions.
 #if defined(__x86_64__)
 double sqrt (double x)   { __asm__ ("sqrtsd %1, %0" : "=x"(x) : "x"(x)); return x; }
