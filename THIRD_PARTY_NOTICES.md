@@ -457,7 +457,7 @@ SDL code, so §3 doesn't apply to it.
 `W4.efi` is built with the EDK2 build system and statically links its
 MdePkg libraries: the UEFI application entry point, BaseLib,
 BaseMemoryLib, PrintLib, MemoryAllocationLib, UefiLib, DevicePathLib and the
-boot/runtime services table libraries. EDK2 itself isn't part of this
+boot, runtime and DXE services table libraries. EDK2 itself isn't part of this
 repository; `scripts/build-uefi.sh` fetches it.
 
 ```

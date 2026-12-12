@@ -8,8 +8,7 @@ carts, with no browser. It runs on Linux and macOS, on x86-64 and ARM64.
 - **SDL3 frontend:** integer scaling, HiDPI, fullscreen, audio, up to 4 gamepads with hot-plug, savestates, screenshots.
 - **Display palettes:** swap the 4 colours on the fly; 140 palettes from [Lospec](https://lospec.com/palette-list/) are included.
 - **Bundled carts:** boots carts bundled with `w4 bundle`.
-
-A bare-metal UEFI build is planned.
+- **UEFI build:** `W4.efi` boots carts on a PC from a USB stick, with no operating system (x86-64, no sound yet). See [docs/UEFI.md](docs/UEFI.md).
 
 ## Usage
 

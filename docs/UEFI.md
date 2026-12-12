@@ -1,0 +1,106 @@
+# w4native for UEFI (`W4.efi`)
+
+`W4.efi` plays WASM-4 carts on a PC with no operating system: it is a
+UEFI application, booted from a USB stick or started from the UEFI Shell.
+It uses the same upstream core and wasm3 interpreter as the desktop build,
+and reproduces its golden hashes. x86-64 only, no sound yet.
+
+## USB stick
+
+```sh
+scripts/build-uefi.sh -b RELEASE          # first run fetches EDK2 (~400 MB)
+scripts/make-stick.sh ~/w4stick ~/my-carts/
+```
+
+Copy the contents of `~/w4stick` to the root of a FAT32-formatted stick,
+then boot the PC from it (boot menu key, often F12, F11 or Esc).
+**Secure Boot must be off.**
+
+```
+\EFI\BOOT\BOOTX64.EFI     W4.efi (or the UEFI Shell with --shell)
+\carts\*.wasm             listed by the cart picker
+\carts\*.disk             saves, next to their cart
+\w4native\palettes\*.hex  display palettes
+\w4native\w4native.log    written on exit: what W4.efi found and did
+```
+
+Carts are listed from `\carts\` on every FAT volume the firmware can read,
+and from the folder W4.efi is in. A cart bundled into `W4.efi` (upstream
+`w4 bundle`, or appended as described in the desktop README) starts
+directly without the picker.
+
+## Running from the UEFI Shell
+
+```
+W4.efi [options] [cart.wasm]
+W4.efi -headless cart.wasm [-frames N] [-input script.txt] [-every K] [-out file]
+W4.efi -version
+```
+
+| Option | |
+|---|---|
+| `-mode N` / `-mode keep` | GOP video mode (default: the display's native mode from EDID, else the largest) |
+| `-palette NAME` | start with a palette from `\w4native\palettes\` |
+| `-kbhold MS` | keyboard: how long a key counts as held before its first repeat (600) |
+| `-blt` | present with GOP Blt instead of writing the framebuffer |
+| `-nowc` | don't make the framebuffer write-combining |
+| `-wcbsp`, `-wcdebug` | write-combining on this CPU only / trace its steps on screen |
+| `-info` | more detail in the log: GOP modes, MTRR and PAT state |
+
+`-headless` prints the same `W4HASH` line as `w4native-headless`;
+`-out` appends it in the format of `tests/golden/hashes.txt`.
+
+## Controls
+
+| | |
+|---|---|
+| Gamepad (Xbox 360 / XInput, USB) | D-pad or left stick; A / X = **X**, B / Y = **Z**; Start or Guide = menu. Players 1–4 in the order found. |
+| Keyboard, player 1 | arrows; X / V / K / Space = **X**; Z / C / Y / W / J = **Z** |
+| Keyboard, player 2 | E S D F; Tab = **X**; A / Q = **Z** |
+| Esc | pause menu: resume, save / load state, reset, palette, cart list, exit, power off |
+| `]` `[` `\` `0` | next / previous palette, reverse colours, cart palette |
+| 2 / 4, R | save / load state, reset |
+| Ctrl+C | exit W4.efi |
+| Mouse, touchpad, touch screen | pointer for carts that use it (a cursor is drawn) |
+
+**Keyboard limits.** UEFI reports key presses and repeats, never releases.
+W4.efi treats a key as held until its repeats stop, or for `-kbhold` ms
+when it doesn't repeat. So a tap counts as a short hold, and only one key
+can be held at a time (the last one pressed repeats). That's fine for
+menus and many games; for action games use a gamepad. Other gamepads
+(Xbox One and newer, DualShock, generic HID) aren't supported yet.
+
+## How it works
+
+- **Video:** the physical GOP, scaled by the largest whole factor and
+  centred. Framebuffers are uncached as the firmware leaves them (~175 MB/s
+  on the test machine), so W4.efi makes it write-combining with an MTRR,
+  else through the page tables (PAT), and writes changed rows with
+  `rep movsq`. Without WC it falls back to GOP Blt. Mode, MTRRs and page
+  tables are restored on exit. There is no vsync in UEFI, so some tearing
+  is possible.
+- **Timing:** the TSC, frames every 1/60 s on absolute deadlines: a timer
+  event for the coarse wait (1–10 ms firmware ticks), then a spin. The
+  firmware watchdog is disarmed.
+- **Saves** are written 1 s after a cart changes its disk, and when
+  leaving the cart; if the cart's volume is read-only they go to
+  `\w4native\saves\`.
+- **Errors:** a wasm trap shows the reason on screen and returns to the
+  cart list. The log has the details.
+
+## Development
+
+```sh
+scripts/build-uefi.sh            # DEBUG build; EDK2_DIR=... reuses an edk2 checkout
+scripts/build-uefi.sh shell      # the UEFI Shell, for the tests
+tests/run-uefi.sh                # golden hashes in QEMU/OVMF (~20 s)
+scripts/run-uefi.sh -g -u        # QEMU window with USB keyboard/mouse/tablet; args go to W4.efi
+```
+
+`run-uefi.sh` needs QEMU, OVMF and mtools. On some hosts OVMF hangs
+in early boot under KVM now and then; the test retries, and `NOKVM=1`
+uses software emulation instead.
+
+Sources are in `uefi/W4Pkg/`: `W4Core` builds the upstream core and wasm3,
+`Libc` is the small freestanding C library they need (with a few musl math
+functions), `App` is the player.

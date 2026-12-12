@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: ISC
 # Build W4.efi (UEFI x86-64) with EDK2.
 #
-#   scripts/build-uefi.sh [-b DEBUG|RELEASE] [extra EDK2 build args...]
+#   scripts/build-uefi.sh [-b DEBUG|RELEASE] [extra EDK2 build args...]   (default DEBUG)
 #   scripts/build-uefi.sh shell      also build the UEFI Shell (for tests/run-uefi.sh)
 #
 # EDK2_DIR points to an edk2 checkout (tag edk2-stable202611, submodules and
@@ -41,5 +41,7 @@ set -e
 if [[ ${ARGS[0]:-} == shell ]]; then
   build -p ShellPkg/ShellPkg.dsc -m ShellPkg/Application/Shell/Shell.inf -a X64 -t GCC -b RELEASE -n "$(nproc)"
 else
-  build -p W4Pkg/W4Pkg.dsc -a X64 -t GCC -b DEBUG -n "$(nproc)" "${ARGS[@]}"
+  TARGET=(-b DEBUG)
+  for a in "${ARGS[@]}"; do [[ $a == -b ]] && TARGET=(); done   # -b given: only that one
+  build -p W4Pkg/W4Pkg.dsc -a X64 -t GCC "${TARGET[@]}" -n "$(nproc)" "${ARGS[@]}"
 fi
