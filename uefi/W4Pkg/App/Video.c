@@ -552,14 +552,13 @@ VideoStatusText (
   if (mPrefNote[0] != '\0') {
     AsciiSPrint (Line3, Size, "%a->%a", mPrefNote, mPath == PathBlt ? "Blt" : "direct");
   } else {
-    AsciiSPrint (
-      Line3,
-      Size,
-      "%a %ld.%ldms",
-      mPath == PathBlt ? "Blt" : mWc == 1 ? "WC MTRR" : mWc == 2 ? "WC PAT" : mTypeAfter == MT_WC ? "WC fw" : "uncached",
-      Us / 1000,
-      (Us / 100) % 10
-      );
+    CONST CHAR8  *Path = mPath == PathBlt ? "Blt" : mWc == 1 ? "WC MTRR" : mWc == 2 ? "WC PAT" : mTypeAfter == MT_WC ? "WC fw" : "uncached";
+
+    if (Us < 1000) {
+      AsciiSPrint (Line3, Size, "%a %ld us", Path, Us);
+    } else {
+      AsciiSPrint (Line3, Size, "%a %ld.%ld ms", Path, Us / 1000, (Us / 100) % 10);
+    }
   }
 }
 

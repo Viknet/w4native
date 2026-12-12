@@ -210,7 +210,8 @@ UiDrawVideoOverlay (
   IN UINT8  *Framebuffer
   )
 {
-  CHAR8  L1[COLS + 1], L2[COLS + 1], L3[COLS + 1];
+  CHAR8   L1[COLS + 1], L2[COLS + 1], L3[COLS + 1], L4[COLS + 1];
+  UINT64  Avg, Max;
 
   if (!VideoOverlayActive ()) {
     mVideoOverlayUntil = 0;
@@ -218,11 +219,18 @@ UiDrawVideoOverlay (
   }
 
   VideoStatusText (L1, L2, L3, sizeof (L1));
+  PlayGameTime (&Avg, &Max);             // since the last overlay frame: live
+  if (Avg < 1000) {
+    AsciiSPrint (L4, sizeof (L4), "Game %ld us/frame", Avg);
+  } else {
+    AsciiSPrint (L4, sizeof (L4), "Game %ld.%ld ms/frame", Avg / 1000, (Avg / 100) % 10);
+  }
   UiTarget (Framebuffer);
-  UiRect (0, 132, 160, 28, 1, 4);
-  UiText (L1, 1, 134, 4, 0);
-  UiText (L2, 1, 142, 4, 0);
-  UiText (L3, 1, 150, 4, 0);
+  UiRect (0, 124, 160, 36, 1, 4);
+  UiText (L1, 1, 126, 4, 0);
+  UiText (L2, 1, 134, 4, 0);
+  UiText (L3, 1, 142, 4, 0);
+  UiText (L4, 1, 150, 4, 0);
   UiTarget (NULL);
 }
 
@@ -610,13 +618,26 @@ UiShow (
   AsciiStrnCpyS (Line, sizeof (Line), Title, COLS - 1);
   UiText (Line, 4, 2, 1, 0);
   for (P = Text, Row = 0; *P != 0 && Row < 15; Row++) {
+    UINTN  Cut = 0;
+
     for (N = 0; N < COLS && P[N] != 0 && P[N] != '\n'; N++) {
       Line[N] = (P[N] >= 32 && P[N] < 127) ? P[N] : '?';
+      if (P[N] == ' ') {
+        Cut = N;                         // last space: wrap there
+      }
+    }
+
+    if (N == COLS && P[N] != 0 && P[N] != ' ' && P[N] != '\n' && Cut > 0) {
+      N = Cut;                           // don't split a word
     }
 
     Line[N] = 0;
     UiText (Line, 0, 16 + (INT32)Row * 8, 4, 0);
     P += N;
+    while (*P == ' ') {
+      P++;
+    }
+
     if (*P == '\n') {
       P++;
     }

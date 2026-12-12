@@ -26,7 +26,7 @@ if [[ ! -x $EDK2_DIR/BaseTools/Source/C/bin/GenFw ]]; then
 fi
 
 export WORKSPACE="$ROOT/build-uefi"
-# wasm3's m3_compile.c with a fix (see cmake/PatchWasm3.cmake)
+# wasm3's m3_compile.c and m3_exec.h with a fix and a loop interrupt (see cmake/PatchWasm3.cmake)
 command -v cmake >/dev/null || { echo "cmake is needed (to prepare a fixed wasm3 source)" >&2; exit 1; }
 mkdir -p "$WORKSPACE/wasm3"
 cmake -DSRC="$ROOT/third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_compile.c" \

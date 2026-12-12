@@ -9,6 +9,10 @@
   - A wasm trap or other fatal error in the core exits through exit(),
     which long-jumps back here: an error screen with the log tail, then
     back to the cart list.
+  - Hung carts: a 100 ms timer watches cart code. One call (start or a
+    frame's update) running over HANG_MS, or over PRESS_MS with Esc / Start
+    pressed meanwhile, sets wasm3's interrupt flag; the cart traps at its
+    next loop iteration and lands on the error screen like any trap.
   - Audio: none yet. The APU still runs inside w4_runtimeUpdate, so the
     emulation is the same as on the desktop.
 
@@ -20,6 +24,85 @@
 #include "bundle.h"
 
 #define FB_BYTES  (160 * 160 / 4)
+#define HANG_MS   10000                 // cart code running this long: stopped
+#define PRESS_MS  1000                  // ... or this long with Esc / Start pressed
+
+volatile UINT32  gW4MenuPresses;
+
+STATIC volatile UINT64  mCodeStart;     // TSC when cart code was entered, 0 outside
+STATIC UINT32           mPressesAtStart;
+STATIC volatile UINT8   mStopWhy;       // 0, 1 timeout, 2 pressed
+STATIC EFI_EVENT        mWatchdog;
+STATIC UINT64           mGameSum, mGameMax, mGameN;        // since PlayGameTime
+STATIC UINT64           mGameAll, mGameAllMax, mGameAllN;  // whole session (log)
+
+STATIC
+VOID
+EFIAPI
+WatchdogTick (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  UINT64  Start = mCodeStart, Ran;
+
+  if (Start == 0 || w4n_interrupt) {
+    return;
+  }
+
+  Ran = AsmReadTsc () - Start;
+  if (Ran > TimingMsToTicks (HANG_MS)) {
+    mStopWhy = 1;
+  } else if (Ran > TimingMsToTicks (PRESS_MS) && gW4MenuPresses != mPressesAtStart) {
+    mStopWhy = 2;
+  } else {
+    return;
+  }
+
+  w4n_interrupt = 1;
+}
+
+STATIC
+VOID
+CodeBegin (
+  VOID
+  )
+{
+  w4n_interrupt   = 0;
+  mStopWhy        = 0;
+  mPressesAtStart = gW4MenuPresses;
+  mCodeStart      = AsmReadTsc ();
+}
+
+STATIC
+UINT64
+CodeEnd (
+  VOID
+  )
+{
+  UINT64  Ran = AsmReadTsc () - mCodeStart;
+
+  mCodeStart = 0;
+  return Ran;
+}
+
+VOID
+PlayGameTime (
+  OUT UINT64  *AvgUs,
+  OUT UINT64  *MaxUs
+  )
+{
+  STATIC UINT64  Avg, Max;
+
+  if (mGameN >= 30) {                    // a new average every 30 frames: readable
+    Avg      = TimingTicksToUs (mGameSum) / mGameN;
+    Max      = TimingTicksToUs (mGameMax);
+    mGameSum = mGameMax = mGameN = 0;
+  }
+
+  *AvgUs = Avg;
+  *MaxUs = Max;
+}
 
 typedef struct {
   CART       *Cart;
@@ -275,7 +358,9 @@ Boot (
   mS.Booted = TRUE;
   w4_runtimeInit (mS.Memory, &mS.Disk);
   UiSetCartMemory (mS.Memory);
+  CodeBegin ();                          // runs the cart's start()
   w4_wasmLoadModule (mS.Cart->Bytes, (int)mS.Cart->Size);
+  CodeEnd ();
 }
 
 STATIC
@@ -316,10 +401,26 @@ PlayCart (
 
   gW4Composite = PlayComposite;
   Result       = MenuBack;
+  gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, WatchdogTick, NULL, &mWatchdog);
+  if (mWatchdog != NULL) {
+    gBS->SetTimer (mWatchdog, TimerPeriodic, 100 * 10000);   // 100 ms
+  }
+
   if (SetJump (&gW4Recover) != 0) {
     // exit() inside the core: the cart is dead. Show why.
-    AsciiSPrint (Error, sizeof (Error), "%a", LogLastLine ());
-    LogPrint ("play: %a stopped\n", Cart->Title);
+    UINT64  Ran = mCodeStart != 0 ? TimingTicksToUs (CodeEnd ()) / 1000 : 0;
+
+    if (mStopWhy == 1) {
+      AsciiSPrint (Error, sizeof (Error), "Not responding: the cart ran for %ld s without finishing a frame.", Ran / 1000);
+    } else if (mStopWhy == 2) {
+      AsciiSPrint (Error, sizeof (Error), "Stopped with Esc / Start after %ld.%ld s without finishing a frame.", Ran / 1000, (Ran / 100) % 10);
+    } else {
+      AsciiSPrint (Error, sizeof (Error), "%a", LogLastLine ());
+    }
+
+    w4n_interrupt = 0;
+    mStopWhy      = 0;
+    LogPrint ("play: %a stopped: %a\n", Cart->Title, Error);
     UiMessage ("Cart stopped", Error);
     goto Done;
   }
@@ -404,12 +505,40 @@ PlayCart (
     }
 
     SetInput ();
+    CodeBegin ();
     w4_runtimeUpdate ();
+    {
+      UINT64  T = CodeEnd ();
+
+      mGameSum += T;
+      mGameAll += T;
+      mGameN++;
+      mGameAllN++;
+      mGameMax    = MAX (mGameMax, T);
+      mGameAllMax = MAX (mGameAllMax, T);
+    }
+
     DiskFlush (FALSE);
   }
 
 Done:
   gW4RecoverArmed = FALSE;
+  if (mWatchdog != NULL) {
+    gBS->CloseEvent (mWatchdog);
+    mWatchdog = NULL;
+  }
+
+  if (mGameAllN > 0) {
+    LogPrint (
+      "play: game code %ld us/frame average, %ld us worst, over %ld frames\n",
+      TimingTicksToUs (mGameAll) / mGameAllN,
+      TimingTicksToUs (mGameAllMax),
+      mGameAllN
+      );
+  }
+
+  mGameAll = mGameAllMax = mGameAllN = 0;
+  mGameSum = mGameMax = mGameN = 0;
   gW4Composite    = NULL;
   UiSetCartMemory (NULL);
   DiskFlush (TRUE);

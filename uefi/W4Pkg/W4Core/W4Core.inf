@@ -1,5 +1,6 @@
 ## @file
-#  The upstream WASM-4 runtime core + wasm3 interpreter (one wasm3 fix, see
+#  The upstream WASM-4 runtime core + wasm3 interpreter (a wasm3 fix and a loop
+#  interrupt, see
 #  cmake/PatchWasm3.cmake), plus the
 #  pure-C shared code of w4native, built against W4Libc.
 #  SPDX-License-Identifier: ISC  (third-party parts: see THIRD_PARTY_NOTICES.md)

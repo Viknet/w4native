@@ -332,6 +332,9 @@ PadCallback (
     CopyMem (P->Data, Data, N);
     P->Len = N;
     P->Seq++;
+    if (N >= 4 && P->Data[0] == 0x00 && ((P->Data[2] | (P->Data[3] << 8)) & (XB_START | XB_BACK | XB_GUIDE))) {
+      gW4MenuPresses++;                  // seen while a cart hangs (Play.c)
+    }
   }
 
   return EFI_SUCCESS;

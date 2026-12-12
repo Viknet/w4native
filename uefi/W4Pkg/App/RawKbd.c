@@ -94,6 +94,9 @@ Push (
 
   mRing[mHead % RING] = (UINT16)(((R - mRaw) << 9) | (Down ? BIT8 : 0) | Usage);
   mHead++;
+  if (Down && Usage == 0x29) {           // Esc: also seen while a cart hangs
+    gW4MenuPresses++;
+  }
 }
 
 //

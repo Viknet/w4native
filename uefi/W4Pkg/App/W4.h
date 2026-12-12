@@ -125,6 +125,19 @@ ArgGet (
 // Main.c - recovery from exit()/abort() inside the core or wasm3.
 //
 extern BASE_LIBRARY_JUMP_BUFFER  gW4Recover;
+
+// Hung-cart guard (Play.c). Input callbacks count presses of Esc and the
+// pad's Start / Back / Guide here; they keep running while cart code hangs.
+extern volatile UINT32  gW4MenuPresses;
+// wasm3 (patched, cmake/PatchWasm3.cmake): set to stop cart code at its next loop iteration.
+extern volatile int     w4n_interrupt;
+
+// Average and worst time of the cart's update() over the last 30 frames (us).
+VOID
+PlayGameTime (
+  OUT UINT64  *AvgUs,
+  OUT UINT64  *MaxUs
+  );
 extern BOOLEAN                   gW4RecoverArmed;
 
 //

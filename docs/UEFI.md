@@ -68,7 +68,8 @@ W4.efi -version
 | Mouse, touchpad, touch screen | pointer for carts that use it (a cursor is drawn) |
 
 F5–F7 show the mode, resolution, scale and present path, with the average
-time to show a frame, at the bottom of the picture for 4 seconds. A choice
+time to show a frame and the time the cart's own code takes per frame, at
+the bottom of the picture for 4 seconds. A choice
 that fails falls back to Blt and says so. The log records each change; the
 choice isn't saved, so pass `-mode N`, `-blt` or `-nowc` to keep one.
 
@@ -108,6 +109,12 @@ supported yet.
   `\w4native\saves\`.
 - **Errors:** a wasm trap shows the reason on screen and returns to the
   cart list. The log has the details.
+- **Hung carts:** a cart whose code runs 10 s without finishing a frame
+  (or its start) is stopped and reported like a trap. When a frame has
+  already taken over 1 s, pressing Esc or the pad's Start / Back stops it
+  at once. wasm3 checks a stop flag on every loop iteration (a small patch,
+  see `cmake/PatchWasm3.cmake`); a timer sets it. The log also records the
+  cart's average and worst time per frame.
 
 ## Development
 
