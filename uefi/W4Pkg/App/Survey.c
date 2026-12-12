@@ -30,13 +30,6 @@
 #define MAX_AGENTS   8
 #define SAMPLE_MS    4000
 
-typedef enum {
-  KindVirtual,
-  KindUsb,
-  KindPs2,
-  KindOther
-} KBD_KIND;
-
 typedef struct {
   EFI_HANDLE    Agent;
   BOOLEAN       OnTextIn;   // opened SimpleTextIn/Ex: a console consumer (ConSplitter)
@@ -149,33 +142,51 @@ Agents (
   return N;
 }
 
-STATIC
 KBD_KIND
-Kind (
+KeyboardKind (
   IN EFI_HANDLE  H
   )
 {
   EFI_DEVICE_PATH_PROTOCOL  *Dp = DevicePathFromHandle (H);
-  KBD_KIND                  K   = KindOther;
+  KBD_KIND                  K   = KbdKindOther;
 
   if (Dp == NULL) {
-    return KindVirtual;
+    return KbdKindVirtual;
   }
 
   for ( ; !IsDevicePathEnd (Dp); Dp = NextDevicePathNode (Dp)) {
     if (DevicePathType (Dp) == MESSAGING_DEVICE_PATH &&
         (DevicePathSubType (Dp) == MSG_USB_DP || DevicePathSubType (Dp) == MSG_USB_CLASS_DP))
     {
-      K = KindUsb;
+      K = KbdKindUsb;
     } else if (DevicePathType (Dp) == ACPI_DEVICE_PATH && DevicePathSubType (Dp) == ACPI_DP) {
       UINT32  Hid = ((ACPI_HID_DEVICE_PATH *)Dp)->HID;
       if (Hid == EISA_PNP_ID (0x0303) || Hid == EISA_PNP_ID (0x030B)) {
-        K = KindPs2;
+        K = KbdKindPs2;
       }
     }
   }
 
   return K;
+}
+
+EFI_HANDLE
+KeyboardProducer (
+  IN EFI_HANDLE  H
+  )
+{
+  AGENT       Ag[MAX_AGENTS];
+  UINTN       N, I;
+  EFI_HANDLE  Producer = NULL;
+
+  N = Agents (H, Ag, FALSE);
+  for (I = 0; I < N; I++) {
+    if (!Ag[I].OnTextIn) {
+      Producer = Ag[I].Agent;
+    }
+  }
+
+  return Producer;
 }
 
 //
@@ -318,7 +329,7 @@ TestKeyboard (
   ZeroMem (&Dev, sizeof (Dev));
   ZeroMem (&If, sizeof (If));
   DriverName (Producer, Name, sizeof (Name));
-  Usb = (K == KindUsb) ? GetProtocol (H, &gEfiUsbIoProtocolGuid) : NULL;
+  Usb = (K == KbdKindUsb) ? GetProtocol (H, &gEfiUsbIoProtocolGuid) : NULL;
   if (Usb != NULL) {
     for (I = 0; !EFI_ERROR (Usb->UsbGetInterfaceDescriptor (Usb, &If)) && I < If.NumEndpoints; I++) {
       if (!EFI_ERROR (Usb->UsbGetEndpointDescriptor (Usb, (UINT8)I, &Ep)) &&
@@ -335,8 +346,8 @@ TestKeyboard (
   LogPrint ("    detach \"%a\": %r; keyboard protocol now %a\n", Name, Status,
     GetProtocol (H, &gEfiSimpleTextInProtocolGuid) != NULL ? "still there" : "gone");
   if (!EFI_ERROR (Status)) {
-    if (K == KindPs2 || (Usb != NULL && EpIn != 0)) {
-      if (K == KindPs2) {
+    if (K == KbdKindPs2 || (Usb != NULL && EpIn != 0)) {
+      if (K == KbdKindPs2) {
         AsciiSPrint (Text, sizeof (Text), "Keyboard %d: built-in\n(PS/2, i8042)\n\nPress and release a few\nkeys on it now, slowly.\nTry holding two keys.", Index);
       } else {
         Usb->UsbGetDeviceDescriptor (Usb, &Dev);
@@ -344,7 +355,7 @@ TestKeyboard (
       }
 
       UiShow ("Keyboard test (-info)", Text, "4 seconds");
-      if (K == KindPs2) {
+      if (K == KbdKindPs2) {
         SampleI8042 ();
       } else {
         SampleUsb (Usb, If.InterfaceNumber, EpIn, MaxPk);
@@ -411,7 +422,7 @@ KeyboardSurvey (
 
   LogPrint ("keyboards: %d handles with SimpleTextIn / SimpleTextInputEx\n", N);
   for (I = 0; I < N; I++) {
-    K    = Kind (All[I]);
+    K    = KeyboardKind (All[I]);
     Dp   = DevicePathFromHandle (All[I]);
     Text = Dp != NULL ? ConvertDevicePathToText (Dp, FALSE, FALSE) : NULL;
     LogPrint ("  keyboard %d: %a, %a%a, %s\n", I + 1, mKindName[K],
@@ -431,7 +442,7 @@ KeyboardSurvey (
     }
 
     AgCount = Agents (All[I], Ag, TRUE);
-    if (K == KindUsb || K == KindPs2) {
+    if (K == KbdKindUsb || K == KbdKindPs2) {
       TestKeyboard (All[I], I + 1, K, Ag, AgCount);
     }
   }

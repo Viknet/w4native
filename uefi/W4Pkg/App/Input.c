@@ -153,7 +153,7 @@ FindKeyboards (
     FreePool (H);
   }
 
-  if (mKbdCount == 0) {
+  if (mKbdCount == 0 && RawKbdCount () == 0) {
     // No physical keyboard found: fall back to the console input.
     mKbd[0].Ex = NULL;
     mKbd[0].In = gST->ConIn;
@@ -626,14 +626,19 @@ PollPointers (
 //
 VOID
 InputInit (
-  IN UINT32  KeyHoldMs
+  IN UINT32   KeyHoldMs,
+  IN BOOLEAN  RawKeyboards
   )
 {
   UINTN                 K;
   EFI_KEY_TOGGLE_STATE  Toggle;
 
   mKeyHold = TimingMsToTicks (KeyHoldMs);
-  FindKeyboards ();
+  if (RawKeyboards) {
+    RawKbdInit ();                       // takes these away from the firmware
+  }
+
+  FindKeyboards ();                      // the rest: SimpleTextInputEx with guessed releases
   FindPads ();
   FindPointers ();
 
@@ -646,7 +651,7 @@ InputInit (
     }
   }
 
-  LogPrint ("input: %d keyboards, %d XInput pads, %d pointers; keys count as held %d ms before repeating\n", mKbdCount, mPadCount, mPtrCount, KeyHoldMs);
+  LogPrint ("input: %d keyboards read raw, %d through the firmware (keys count as held %d ms before repeating), %d XInput pads, %d pointers\n", RawKbdCount (), mKbdCount, KeyHoldMs, mPadCount, mPtrCount);
 }
 
 VOID
@@ -670,6 +675,7 @@ InputShutdown (
     }
   }
 
+  RawKbdShutdown ();                     // the firmware gets its keyboards back
   mPadCount = mKbdCount = mPtrCount = 0;
   ZeroMem (mKbd, sizeof (mKbd));
   ZeroMem (mPad, sizeof (mPad));
@@ -689,6 +695,7 @@ InputPoll (
     PollKeyboard (&mKbd[I], Now, St);
   }
 
+  RawKbdPoll (Now, St);
   for (I = 0; I < mPadCount; I++) {
     PollPad (I, Now, St);
   }

@@ -2,58 +2,16 @@
 
 Notes for W4.efi features that are designed but not built yet.
 
-## Keyboard: real key releases
+## Keyboard: real key releases (done)
 
-**Problem.** UEFI keyboards (`SimpleTextInputEx`) report presses and
-typematic repeats but never releases. W4.efi guesses: a key counts as held
-until its repeats stop, or for `-kbhold` ms (600) if it never repeats. That
-adds 70–150 ms of lag on release, makes a tap a 600 ms hold, and allows
-only one held key at a time, since only the last key pressed repeats.
+Built in `RawKbd.c`, following a `-info` survey on the GPD Win Max 2 (AMI
+5.24): "AMI PS/2 Driver" and "AMI USB Hid Driver" both detach and reattach
+cleanly; the i8042 delivers set-1 bytes with releases; USB keyboards accept
+boot protocol (also the MelGeek dongle, whose keyboard interface is
+subclass 0). See docs/UEFI.md, "Keyboards".
 
-**Approach.** Read the hardware ourselves where it reports releases, and
-keep the guessing as the fallback for anything else. For each keyboard,
-the firmware's driver is disconnected (`DisconnectController`) and
-reconnected on every exit path, so the Shell or firmware gets its keyboard
-back.
-
-| Keyboard | How | Releases |
-|---|---|---|
-| USB (external keyboards, wireless dongles) | Like the XInput pads: claim the HID boot-keyboard interface (class 3/1/1) on `UsbIo`, `SET_PROTOCOL(boot)` + `SET_IDLE(0)`, async interrupt transfer, 8-byte reports (modifiers + 6 keys) | exact, 6 keys at once |
-| PS/2 / i8042 (built-in keyboards: the GPD Win Max 2 is "AT Translated Set 2" on port 0x60) | Poll ports 0x64/0x60 every frame, decode set-1 scancodes (break = bit 7, `E0` prefix) | exact, all keys |
-| anything else (Bluetooth, odd firmware) | current `SimpleTextInputEx` guessing | guessed |
-
-W4.efi then generates the keys menus need itself (US layout to
-`INPUT_KEY`, its own typematic repeat), so menus, hotkeys, Esc and Ctrl+C
-work the same with every source.
-
-**Steps.**
-
-1. **Survey (`-info`).** List every keyboard handle with its device path
-   (USB class/protocol, ACPI `PNP0303` for i8042) and the driver that owns it
-   (`OpenProtocolInformation`). Then try a disconnect + reconnect and log
-   whether the firmware allows it. Run on the GPD before writing drivers:
-   AMI's drivers may not be EDK2's `UsbKbDxe`/`Ps2KeyboardDxe`.
-2. **Key source layer** in `Input.c`: raw key down/up events (USB HID usage
-   codes as the common code set) → per-player button state + menu keys
-   with repeat. The current heuristic becomes one source.
-3. **USB HID keyboards.** Reuses the pad transfer code; QEMU tests it with
-   `-device usb-kbd`.
-4. **i8042.** After disconnecting the firmware driver, nothing else reads
-   port 0x60. If the disconnect is refused, stay on the fallback; never
-   race the firmware for the port. QEMU's default PS/2 keyboard tests it.
-5. **Tests.** QEMU `sendkey KEY HOLD_MS` holds a key for a known time: the
-   probe cart that counts frames with X held must count ~HOLD_MS/16.7
-   frames (today it always counts 36). Two keys held together must both
-   count.
-6. **Docs:** drop "Keyboard limits"; `-kbhold` stays for the fallback.
-
-**Risks.**
-- If W4.efi exits without reconnecting, the keyboard stays dead until
-  reboot, so the reconnect runs on every path: Exit, Power off, Ctrl+C and
-  fatal errors.
-- Firmware that still reads the i8042 from SMM can steal a byte, and a
-  lost release would leave a key stuck. Guard: a key held for more than
-  a minute without repeat activity counts as released.
+Possible later work: keyboards with report-protocol-only interfaces (parse
+the HID report descriptor), non-US layouts for menu text, keyboard LEDs.
 
 ## Battery: shut down before it's empty
 

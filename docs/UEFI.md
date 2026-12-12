@@ -41,11 +41,12 @@ W4.efi -version
 |---|---|
 | `-mode N` / `-mode keep` | GOP video mode (default: the display's native mode from EDID, else the largest) |
 | `-palette NAME` | start with a palette from `\w4native\palettes\` |
-| `-kbhold MS` | keyboard: how long a key counts as held before its first repeat (600) |
+| `-kbfirmware` | leave all keyboards to the firmware (see Keyboards below) |
+| `-kbhold MS` | firmware keyboards: how long a key counts as held before its first repeat (600) |
 | `-blt` | present with GOP Blt instead of writing the framebuffer |
 | `-nowc` | don't make the framebuffer write-combining |
 | `-wcbsp`, `-wcdebug` | write-combining on this CPU only / trace its steps on screen |
-| `-info` | more detail in the log: GOP modes, MTRR and PAT state |
+| `-info` | more detail in the log: GOP modes, MTRR and PAT state, and a keyboard test (each keyboard is detached for 4 s while the screen asks for key presses) |
 
 `-headless` prints the same `W4HASH` line as `w4native-headless`;
 `-out` appends it in the format of `tests/golden/hashes.txt`.
@@ -63,13 +64,16 @@ W4.efi -version
 | Ctrl+C | exit W4.efi |
 | Mouse, touchpad, touch screen | pointer for carts that use it (a cursor is drawn) |
 
-**Keyboard limits.** UEFI reports key presses and repeats, never releases.
-W4.efi treats a key as held until its repeats stop, or for `-kbhold` ms
-when it doesn't repeat. So a tap counts as a short hold, and only one key
-can be held at a time (the last one pressed repeats). That's fine for
-menus and many games; for action games use a gamepad (a fix is planned,
-see [ROADMAP.md](ROADMAP.md)). Other gamepads
-(Xbox One and newer, DualShock, generic HID) aren't supported yet.
+**Keyboards.** UEFI's keyboard interface reports key presses and repeats,
+never releases. So W4.efi detaches the firmware driver from built-in PS/2
+keyboards and USB keyboards and reads them itself: real releases, several
+keys at once. They're handed back to the firmware on exit. Keyboards it
+can't read this way (or all of them, with `-kbfirmware`) go through the
+firmware: a key counts as held until its repeats stop, or for `-kbhold` ms,
+so a tap is a short hold and only one key can be held at a time. USB mice
+with extra keys stay with the firmware, so their pointer keeps working.
+Other gamepads (Xbox One and newer, DualShock, generic HID) aren't
+supported yet.
 
 ## How it works
 

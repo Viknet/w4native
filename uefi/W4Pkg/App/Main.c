@@ -186,6 +186,7 @@ RunPlayer (
   CONST CHAR8    *A, *CartPath = NULL, *Palette = NULL;
   UINT32         KeyHold = 600;
   BOOLEAN        Info    = FALSE;
+  BOOLEAN        RawKbd  = TRUE;
   UINTN          I, Count;
   FILE_ITEM      *Items;
   INTN           Choice;
@@ -213,6 +214,8 @@ RunPlayer (
       Palette = ArgGet (++I);
     } else if ((AsciiStriCmp (A, "-kbhold") == 0) && (I + 1 < ArgCount ())) {
       KeyHold = (UINT32)AsciiStrDecimalToUintn (ArgGet (++I));
+    } else if (AsciiStriCmp (A, "-kbfirmware") == 0) {
+      RawKbd = FALSE;
     } else if (AsciiStriCmp (A, "-info") == 0) {
       Info = TRUE;
     } else if (A[0] == '-') {
@@ -249,7 +252,7 @@ RunPlayer (
     KeyboardSurvey ();                   // while the firmware still owns the keyboards
   }
 
-  InputInit (KeyHold);
+  InputInit (KeyHold, RawKbd);
   PalettesLoad ("vol0:\\w4native\\palettes", Palette);
 
   if (!EFI_ERROR (CartLoad (NULL, &Bundled))) {
@@ -350,6 +353,7 @@ UefiMain (
     SwitchStack (MainOnOwnStack, NULL, NULL, (UINT8 *)Stack + STACK_SIZE);
   }
 
+  InputShutdown ();                      // after a fatal error: reattach keyboards (no-op otherwise)
   FreePages (Stack, EFI_SIZE_TO_PAGES (STACK_SIZE));
   SaveLog ();
   return mResult;

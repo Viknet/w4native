@@ -278,7 +278,8 @@ typedef struct {
 
 VOID
 InputInit (
-  IN UINT32  KeyHoldMs
+  IN UINT32   KeyHoldMs,
+  IN BOOLEAN  RawKeyboards              // read keyboards raw where possible (RawKbd.c)
   );
 
 VOID
@@ -423,10 +424,52 @@ UiShow (
   );
 
 //
-// Survey.c - `-info` keyboard survey (before InputInit)
+// Survey.c - `-info` keyboard survey (before InputInit), keyboard helpers
 //
+typedef enum {
+  KbdKindVirtual,                       // no device path (console splitter)
+  KbdKindUsb,
+  KbdKindPs2,                           // ACPI PNP0303 / PNP030B (i8042)
+  KbdKindOther
+} KBD_KIND;
+
 VOID
 KeyboardSurvey (
+  VOID
+  );
+
+KBD_KIND
+KeyboardKind (
+  IN EFI_HANDLE  Handle
+  );
+
+// The driver that produces the keyboard on Handle (to detach), or NULL.
+EFI_HANDLE
+KeyboardProducer (
+  IN EFI_HANDLE  Handle
+  );
+
+//
+// RawKbd.c - keyboards read raw, with real releases (InputInit/Poll/Shutdown call these)
+//
+VOID
+RawKbdInit (
+  VOID
+  );
+
+UINTN
+RawKbdCount (
+  VOID
+  );
+
+VOID
+RawKbdPoll (
+  IN     UINT64       Now,
+  IN OUT INPUT_STATE  *St
+  );
+
+VOID
+RawKbdShutdown (
   VOID
   );
 
