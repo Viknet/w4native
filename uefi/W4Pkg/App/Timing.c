@@ -1,0 +1,224 @@
+/** @file
+  Timing: TSC frequency, the firmware timer tick and 60 Hz frame pacing
+  (docs/UEFI.md, "Timing").
+
+  - Frequency: the TSC calibrated against gBS->Stall; replaced by
+    EFI_TIMESTAMP_PROTOCOL's exact frequency when that agrees within 1 %
+    (on the GPD both are the same 2.7 GHz clock).
+  - Waiting: a periodic timer event (one firmware tick: 1 ms on the GPD,
+    10 ms in OVMF) for the coarse part, while more than a tick + 1 ms is
+    left, then a TSC spin.
+  - Deadlines are absolute (no drift); after falling more than a frame
+    behind, the schedule restarts from now instead of rushing to catch up.
+
+  SPDX-License-Identifier: ISC
+**/
+#include "W4.h"
+#include "Fw.h"
+#include <Protocol/Timer.h>
+#include <Protocol/Timestamp.h>
+
+#define HIST_MS  40
+
+STATIC UINT64     mFreq;
+STATIC UINT64     mCalibrated, mTimestampFreq;
+STATIC UINT64     mTick100ns;
+STATIC UINT64     mGuard;                // spin for the last mGuard ticks
+STATIC EFI_EVENT  mTickEvent;
+STATIC UINT64     mFrame, mNext, mLastFrameStart;
+STATIC UINT64     mLate, mResyncs, mFrames;
+STATIC UINT32     mHist[HIST_MS + 1];   // frame-to-frame time, 1 ms buckets (last: >= HIST_MS)
+
+UINT64
+TimingNow (
+  VOID
+  )
+{
+  return AsmReadTsc ();
+}
+
+UINT64
+TimingFrequency (
+  VOID
+  )
+{
+  return mFreq;
+}
+
+UINT64
+TimingTicksToUs (
+  IN UINT64  Ticks
+  )
+{
+  return mFreq != 0 ? DivU64x64Remainder (MultU64x32 (Ticks, 1000), mFreq / 1000, NULL) : 0;
+}
+
+UINT64
+TimingMsToTicks (
+  IN UINT64  Ms
+  )
+{
+  return DivU64x32 (MultU64x64 (mFreq, Ms), 1000);
+}
+
+VOID
+TimingInit (
+  VOID
+  )
+{
+  EFI_TIMESTAMP_PROTOCOL  *Ts;
+  EFI_TIMESTAMP_PROPERTIES  Props;
+  EFI_TIMER_ARCH_PROTOCOL   *Timer;
+  UINT64                    T0;
+
+  if (mFreq != 0) {
+    return;
+  }
+
+  T0 = AsmReadTsc ();
+  gBS->Stall (50000);                    // 50 ms
+  mCalibrated = (AsmReadTsc () - T0) * 20;
+  mFreq       = mCalibrated;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiTimestampProtocolGuid, NULL, (VOID **)&Ts)) &&
+      !EFI_ERROR (Ts->GetProperties (&Props)) && Props.Frequency != 0)
+  {
+    mTimestampFreq = Props.Frequency;
+    if (mTimestampFreq > mCalibrated - mCalibrated / 100 && mTimestampFreq < mCalibrated + mCalibrated / 100) {
+      mFreq = mTimestampFreq;
+    }
+  }
+
+  mTick100ns = 0;
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiTimerArchProtocolGuid, NULL, (VOID **)&Timer))) {
+    Timer->GetTimerPeriod (Timer, &mTick100ns);
+  }
+
+  // Unknown tick: assume the 10 ms that OVMF and older firmware use.
+  mGuard = TimingMsToTicks ((mTick100ns != 0 ? (mTick100ns + 9999) / 10000 : 10) + 1);
+  FrameStart (60);                       // WASM-4's rate; menus are paced the same way
+  if (EFI_ERROR (gBS->CreateEvent (EVT_TIMER, 0, NULL, NULL, &mTickEvent)) ||
+      EFI_ERROR (gBS->SetTimer (mTickEvent, TimerPeriodic, 10000)))   // 1 ms: one tick or less
+  {
+    mTickEvent = NULL;
+  }
+}
+
+VOID
+TimingDescribe (
+  VOID
+  )
+{
+  LogPrint (
+    "timing: TSC %ld kHz (calibrated %ld kHz, Timestamp protocol %a%ld kHz), timer tick %ld us, spin guard %ld us%a\n",
+    mFreq / 1000,
+    mCalibrated / 1000,
+    mTimestampFreq == 0 ? "absent " : (mFreq == mTimestampFreq ? "" : "disagrees, "),
+    mTimestampFreq / 1000,
+    mTick100ns / 10,
+    TimingTicksToUs (mGuard),
+    CpuIsHypervisor () ? ", running in a hypervisor" : ""
+    );
+}
+
+VOID
+TimingShutdown (
+  VOID
+  )
+{
+  if (mTickEvent != NULL) {
+    gBS->SetTimer (mTickEvent, TimerCancel, 0);
+    gBS->CloseEvent (mTickEvent);
+    mTickEvent = NULL;
+  }
+}
+
+//
+// Frame pacing
+//
+VOID
+FrameStart (
+  IN UINT32  Hz
+  )
+{
+  mFrame          = DivU64x32 (mFreq, Hz);
+  mNext           = AsmReadTsc () + mFrame;
+  mLastFrameStart = 0;
+}
+
+VOID
+WaitUntil (
+  IN UINT64  Deadline
+  )
+{
+  UINTN  Index;
+
+  while ((INT64)(Deadline - AsmReadTsc ()) > (INT64)mGuard && mTickEvent != NULL) {
+    gBS->WaitForEvent (1, &mTickEvent, &Index);
+  }
+
+  while ((INT64)(Deadline - AsmReadTsc ()) > 0) {
+    CpuPause ();
+  }
+}
+
+// Call at the start of every frame: waits for its slot and records stats.
+VOID
+FrameWait (
+  VOID
+  )
+{
+  UINT64  Now, Ms;
+
+  if ((INT64)(AsmReadTsc () - mNext) > 0) {
+    mLate++;
+  }
+
+  WaitUntil (mNext);
+  Now    = AsmReadTsc ();
+  mNext += mFrame;
+  if ((INT64)(Now - mNext) > (INT64)mFrame) {
+    mNext = Now + mFrame;                // a whole frame behind: resync
+    mResyncs++;
+  }
+
+  if (mLastFrameStart != 0) {
+    Ms = TimingTicksToUs (Now - mLastFrameStart) / 1000;
+    mHist[MIN (Ms, HIST_MS)]++;
+    mFrames++;
+  }
+
+  mLastFrameStart = Now;
+}
+
+// After a pause (menu, file I/O): don't count the gap, don't rush.
+VOID
+FrameResync (
+  VOID
+  )
+{
+  mNext           = AsmReadTsc () + mFrame;
+  mLastFrameStart = 0;
+}
+
+VOID
+FrameDescribe (
+  VOID
+  )
+{
+  CHAR8  Line[400];
+  UINTN  I, N;
+
+  if (mFrames == 0) {
+    return;
+  }
+
+  N = AsciiSPrint (Line, sizeof (Line), "timing: %ld frames, %ld late, %ld resyncs; frame time histogram (ms:count)", mFrames, mLate, mResyncs);
+  for (I = 0; I <= HIST_MS; I++) {
+    if (mHist[I] != 0) {
+      N += AsciiSPrint (Line + N, sizeof (Line) - N, " %d%a:%d", I, I == HIST_MS ? "+" : "", mHist[I]);
+    }
+  }
+
+  LogPrint ("%a\n", Line);
+}

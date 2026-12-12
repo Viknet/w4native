@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: ISC
 # Run W4.efi in QEMU + OVMF.
 #
-#   scripts/run-uefi.sh [-g] [-u] [-a] [-s N] [W4.efi] [-- W4.efi arguments...]
+#   scripts/run-uefi.sh [-g] [-u] [-a] [-s N] [W4.efi] [W4.efi arguments...]
 #   scripts/run-uefi.sh -e DIR        boot DIR as the ESP as is (tests: own startup.nsh)
 #
 #   -g   graphical window (GTK); default -nographic (console on this terminal, Ctrl-A X quits)
@@ -32,7 +32,7 @@ while getopts "guas:e:" opt; do
   esac
 done
 shift $((OPTIND-1))
-if [[ $# -gt 0 && $1 != -- ]]; then EFI=$(realpath "$1"); shift; fi
+if [[ $# -gt 0 && ${1,,} == *.efi ]]; then EFI=$(realpath "$1"); shift; fi
 [[ ${1:-} == -- ]] && shift
 
 # OVMF: Arch, Debian/Ubuntu, Fedora layouts.

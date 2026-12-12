@@ -80,6 +80,37 @@ FileWrite (
   IN BOOLEAN      Append
   );
 
+EFI_STATUS
+FileDelete (
+  IN CONST CHAR8  *Path
+  );
+
+#define FILE_PATH_MAX  320
+#define FILE_NAME_MAX  64
+
+typedef struct {
+  CHAR8    Path[FILE_PATH_MAX];         // openable with FileRead
+  CHAR8    Name[FILE_NAME_MAX];         // file name without the extension
+} FILE_ITEM;
+
+EFI_STATUS
+FileList (
+  IN     CONST CHAR8  *Dir,
+  IN     CONST CHAR8  *Ext,             // ".wasm"
+  IN OUT FILE_ITEM    **Items,          // grown with ReallocatePool; FreePool when done
+  IN OUT UINTN        *Count
+  );
+
+UINTN
+FileVolumeCount (
+  VOID
+  );
+
+CONST CHAR8 *
+FileImagePath (
+  VOID
+  );                                    // W4.efi itself, "vol0:\..." ("" if unknown)
+
 UINTN
 ArgCount (
   VOID
@@ -102,6 +133,309 @@ extern BOOLEAN                   gW4RecoverArmed;
 EFI_STATUS
 RunHeadless (
   IN UINTN  FirstArg
+  );
+
+//
+// Timing.c - TSC clock and 60 Hz frame pacing.
+//
+VOID
+TimingInit (
+  VOID
+  );
+
+VOID
+TimingShutdown (
+  VOID
+  );
+
+VOID
+TimingDescribe (
+  VOID
+  );
+
+UINT64
+TimingNow (
+  VOID
+  );
+
+UINT64
+TimingFrequency (
+  VOID
+  );
+
+UINT64
+TimingTicksToUs (
+  IN UINT64  Ticks
+  );
+
+UINT64
+TimingMsToTicks (
+  IN UINT64  Ms
+  );
+
+VOID
+WaitUntil (
+  IN UINT64  Deadline
+  );
+
+VOID
+FrameStart (
+  IN UINT32  Hz
+  );
+
+VOID
+FrameWait (
+  VOID
+  );
+
+VOID
+FrameResync (
+  VOID
+  );
+
+VOID
+FrameDescribe (
+  VOID
+  );
+
+//
+// Video.c - the 160x160 picture, scaled and centred on the GOP.
+//
+#define VIDEO_MODE_AUTO  (-1)           // native (EDID), else the largest mode
+#define VIDEO_MODE_KEEP  (-2)           // the mode W4.efi was started in
+
+typedef struct {
+  INT32      Mode;                      // VIDEO_MODE_* or a GOP mode number
+  BOOLEAN    NoWc;                      // -nowc: don't make the framebuffer write-combining
+  BOOLEAN    ForceBlt;                  // -blt:  present with GOP Blt only
+} VIDEO_OPTIONS;
+
+EFI_STATUS
+VideoInit (
+  IN CONST VIDEO_OPTIONS  *Opt
+  );
+
+VOID
+VideoShutdown (
+  VOID
+  );
+
+VOID
+VideoDescribe (
+  VOID
+  );
+
+VOID
+VideoExplainMemoryType (
+  VOID
+  );                                    // MTRR / PAT details into the log (-info)
+
+VOID
+VideoInvalidate (
+  VOID
+  );                                    // repaint everything at the next present
+
+VOID
+VideoPresent (
+  IN CONST UINT32  *Palette,            // 4 x 0x00RRGGBB
+  IN CONST UINT8   *Framebuffer         // 160x160 2bpp, WASM-4 layout
+  );
+
+BOOLEAN
+VideoScreenToGame (
+  IN  UINT32  ScreenX,
+  IN  UINT32  ScreenY,
+  OUT INT32   *X,
+  OUT INT32   *Y
+  );
+
+VOID
+VideoScreenSize (
+  OUT UINT32  *W,
+  OUT UINT32  *H
+  );
+
+//
+// Input.c - pads, keyboards, pointers, polled once per frame.
+//
+#define INPUT_KEY(Scan, Char)  (((UINT32)(Scan) << 16) | (UINT16)(Char))
+#define INPUT_KEY_REPEAT       BIT31    // typematic repeat (not a new press)
+
+typedef struct {
+  UINT8      Pads[4];                   // W4_BUTTON_* per player
+  INT16      MouseX, MouseY;            // 160x160 space
+  UINT8      MouseButtons;
+  BOOLEAN    MouseSeen;                 // a pointer device has reported
+  BOOLEAN    Menu;                      // Esc, or Start/Guide on a pad
+  BOOLEAN    Quit;                      // Ctrl+C
+  UINT32     Keys[16];                  // key presses this poll (INPUT_KEY), pads add menu keys
+  UINTN      KeyCount;
+} INPUT_STATE;
+
+VOID
+InputInit (
+  IN UINT32  KeyHoldMs
+  );
+
+VOID
+InputShutdown (
+  VOID
+  );
+
+VOID
+InputPoll (
+  OUT INPUT_STATE  *State
+  );
+
+VOID
+InputFlush (
+  VOID
+  );
+
+UINTN
+InputPadCount (
+  VOID
+  );
+
+//
+// Menu.c - screens drawn with the core's own 8x8 font into a private
+// 160x160 framebuffer (20 columns x 20 rows), scaled like a game.
+//
+typedef struct {
+  CHAR8      Name[FILE_NAME_MAX];
+  UINT32     Colors[4];                 // file order: Colors[0] = WASM-4 colour 1
+} PALETTE;
+
+extern PALETTE  *gPalettes;             // display overrides, sorted by name
+extern UINTN    gPaletteCount;
+extern INT32    gPaletteIndex;          // -1: the cart's own palette
+extern BOOLEAN  gPaletteReversed;
+
+VOID
+PalettesLoad (
+  IN CONST CHAR8  *Dir,
+  IN CONST CHAR8  *Initial              // -palette NAME, or NULL
+  );
+
+VOID
+PaletteApply (
+  IN  CONST UINT32  *CartPalette,
+  OUT UINT32        *Display
+  );
+
+CONST CHAR8 *
+PaletteLabel (
+  VOID
+  );                                    // "12/140 Name (reversed)" or "cart palette"
+
+BOOLEAN
+PaletteHotkey (
+  IN UINT32  Key                        // ] [ \\ 0 as on the desktop; TRUE if used
+  );
+
+BOOLEAN
+PaletteOverlayActive (
+  VOID
+  );
+
+VOID
+UiTarget (
+  IN UINT8  *Framebuffer                // NULL: back to the cart's memory
+  );
+
+VOID
+UiSetCartMemory (
+  IN UINT8  *Memory                     // wasm memory (WASM-4 layout), NULL when none
+  );
+
+VOID
+UiText (
+  IN CONST CHAR8  *Text,
+  IN INT32        X,
+  IN INT32        Y,
+  IN UINT8        Fg,                   // colour 1-4, 0 = transparent
+  IN UINT8        Bg
+  );
+
+VOID
+UiRect (
+  IN INT32  X,
+  IN INT32  Y,
+  IN INT32  W,
+  IN INT32  H,
+  IN UINT8  Fill,
+  IN UINT8  Border
+  );
+
+VOID
+UiDrawPaletteOverlay (
+  IN UINT8  *Framebuffer
+  );
+
+VOID
+UiDrawCursor (
+  IN UINT8  *Framebuffer,
+  IN INT32  X,
+  IN INT32  Y
+  );
+
+typedef enum {
+  MenuResume,
+  MenuSaveState,
+  MenuLoadState,
+  MenuReset,
+  MenuBack,                             // to the cart list
+  MenuExit,                             // to the Shell / firmware
+  MenuPowerOff
+} MENU_ACTION;
+
+MENU_ACTION
+UiPauseMenu (
+  IN CONST UINT8   *GameFramebuffer,
+  IN CONST UINT32  *CartPalette,
+  IN CONST CHAR8   *Title,
+  IN BOOLEAN       HaveState,
+  IN BOOLEAN       CanGoBack
+  );
+
+// Returns the chosen index into Items, or MenuExit / MenuPowerOff negated - 1.
+INTN
+UiPicker (
+  IN FILE_ITEM  *Items,
+  IN UINTN      Count
+  );
+
+VOID
+UiMessage (
+  IN CONST CHAR8  *Title,
+  IN CONST CHAR8  *Text                 // wrapped to the screen; waits for a key
+  );
+
+//
+// Play.c
+//
+typedef struct {
+  CHAR8      Path[FILE_PATH_MAX];       // the cart file, or W4.efi for a bundled cart
+  CHAR8      Title[FILE_NAME_MAX];
+  UINT8      *Bytes;
+  UINTN      Size;
+} CART;
+
+EFI_STATUS
+CartLoad (
+  IN  CONST CHAR8  *Path,               // NULL: the cart bundled into W4.efi
+  OUT CART         *Cart
+  );
+
+VOID
+CartFree (
+  IN CART  *Cart
+  );
+
+MENU_ACTION
+PlayCart (
+  IN CART     *Cart,
+  IN BOOLEAN  CanGoBack
   );
 
 //

@@ -12,10 +12,18 @@
 
 [Sources]
   W4.h
+  Fw.h
+  Cpu.c
   Files.c
   Headless.c
+  Input.c
   Log.c
   Main.c
+  Menu.c
+  Play.c
+  Timing.c
+  Video.c
+  Wc.c
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -31,14 +39,26 @@
   BaseLib
   PrintLib
   DevicePathLib
+  DxeServicesTableLib
   W4Core
   W4Libc
 
 [Protocols]
+  gEfiAbsolutePointerProtocolGuid
+  gEfiEdidActiveProtocolGuid
+  gEfiEdidDiscoveredProtocolGuid
+  gEfiGraphicsOutputProtocolGuid
   gEfiLoadedImageProtocolGuid
+  gEfiMpServiceProtocolGuid
   gEfiShellProtocolGuid
   gEfiShellParametersProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gEfiSimpleTextInputExProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gEfiTimestampProtocolGuid
+  gEfiUsbIoProtocolGuid
 
 [Guids]
   gEfiFileInfoGuid
