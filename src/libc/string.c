@@ -208,3 +208,11 @@ int abs (int x) { return x < 0 ? -x : x; }
 int bcmp (const void* a, const void* b, size_t n) {
     return memcmp(a, b, n);
 }
+
+char* strstr (const char* haystack, const char* needle) {
+    size_t n = strlen(needle);
+    for (; *haystack; haystack++) {
+        if (strncmp(haystack, needle, n) == 0) return (char*)haystack;
+    }
+    return n == 0 ? (char*)haystack : NULL;
+}
