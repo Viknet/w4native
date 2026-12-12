@@ -113,7 +113,7 @@ supported yet.
   (or its start) is stopped and reported like a trap. When a frame has
   already taken over 1 s, pressing Esc or the pad's Start / Back stops it
   at once. wasm3 checks a stop flag on every loop iteration (a small patch,
-  see `cmake/PatchWasm3.cmake`); a timer sets it. The log also records the
+  see `src/wasm3/README.md`); a timer sets it. The log also records the
   cart's average and worst time per frame.
 
 ## Development

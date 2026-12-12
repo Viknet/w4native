@@ -9,8 +9,8 @@ software, which is what this file is for: **ship it with every binary.**
 
 | Component | Version | Licence | Where | In which binaries |
 |---|---|---|---|---|
-| [WASM-4](https://github.com/aduros/wasm4) runtime core | `a79314d` | ISC | `third_party/wasm4` (submodule) | all |
-| [wasm3](https://github.com/wasm3/wasm3) interpreter | as pinned by WASM-4 | MIT | `third_party/wasm4/runtimes/native/vendor/wasm3` | all |
+| [WASM-4](https://github.com/aduros/wasm4) runtime core | `a79314d` | ISC | `src/core` (vendored), test cart sources in `tests/carts/src` | all |
+| [wasm3](https://github.com/wasm3/wasm3) interpreter | `d77cd81` (as pinned by WASM-4) | MIT | `src/wasm3` (vendored, two changes) | all |
 | [SDL 3](https://libsdl.org) and the code bundled inside it (§3) | 3.4.20 | zlib, plus the licences in §3 | `third_party/SDL` (submodule) or the system library | `w4native` |
 | [EDK2](https://github.com/tianocore/edk2) MdePkg libraries | edk2-stable202611 | BSD-2-Clause-Patent | fetched by `scripts/build-uefi.sh` | `W4.efi` |
 | [musl](https://musl.libc.org) math functions | 1.2.5 | MIT | `uefi/W4Pkg/Libc/musl` | `W4.efi` |
@@ -26,13 +26,14 @@ build (`-DW4N_SYSTEM_SDL3=OFF`) contains SDL, so §3 applies as well.
 
 ## 1. WASM-4 (ISC)
 
-Used unmodified: `runtimes/native/src/{runtime,apu,framebuffer,util}.c`,
-their headers and `src/backend/wasm_wasm3.c`.
+Vendored unmodified in `src/core`: `runtimes/native/src/{runtime,apu,
+framebuffer,util}.c`, their headers and `src/backend/wasm_wasm3.c`.
 
 Parts of w4native were adapted from WASM-4's native backends: the cart
 footer format and loader (`src/common/cart.c`), the 2bpp-to-RGB composite
 loop and the keyboard map (`src/sdl3/main.c`). The test carts in
 `tests/carts/` are compiled, without modification, from WASM-4's `examples/`
+(sources vendored in `tests/carts/src`)
 (watris, platformer-test, sound-demo, multiplayer).
 
 ```
@@ -56,11 +57,12 @@ player for its carts and is not affiliated with or endorsed by it.
 
 ## 2. wasm3 (MIT)
 
-Used unmodified except `source/m3_compile.c` and `source/m3_exec.h`: the
-build compiles copies, made by `cmake/PatchWasm3.cmake`, with one fix (an
-unconditional branch back to a loop with parameters now passes the
+Vendored in `src/wasm3` (the interpreter from `source/`; the `m3_api_*` host
+APIs are left out). Unmodified except `m3_compile.c` and `m3_exec.h`: one
+fix (an unconditional branch back to a loop with parameters now passes the
 operands) and one addition (every loop iteration checks a flag the host
-sets to stop a cart that hangs).
+sets to stop a cart that hangs), marked `w4native` in the source and
+described in `src/wasm3/README.md`.
 
 Individual source files name Steven Massey, Volodymyr Shymanskyy and, in
 `m3_api_uvwasi.c` (compiled, but empty without uvwasi), Colin J. Ihrig.

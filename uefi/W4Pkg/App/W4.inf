@@ -70,4 +70,4 @@
 
 [BuildOptions]
   # The core's headers (runtime.h, wasm.h, window.h) and the shared code.
-  GCC:*_*_X64_CC_FLAGS = -I$(WORKSPACE)/../third_party/wasm4/runtimes/native/src -I$(WORKSPACE)/../src/common
+  GCC:*_*_X64_CC_FLAGS = -I$(WORKSPACE)/../src/core -I$(WORKSPACE)/../src/common

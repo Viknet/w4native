@@ -30,30 +30,16 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "MinSizeRel
 endif ()
 
 # ---------------------------------------------------------------------------
-# Upstream WASM-4 core + wasm3 (third_party/wasm4, pinned submodule)
+# Upstream WASM-4 core (src/core) + wasm3 (src/wasm3), vendored; see their README.md
 # ---------------------------------------------------------------------------
-set(W4_NATIVE ${CMAKE_SOURCE_DIR}/third_party/wasm4/runtimes/native)
-if (NOT EXISTS ${W4_NATIVE}/vendor/wasm3/source/wasm3.h)
-    message(FATAL_ERROR "Run: git submodule update --init third_party/wasm4 && "
-        "git -C third_party/wasm4 submodule update --init runtimes/native/vendor/wasm3")
-endif ()
-
-file(GLOB WASM3_SOURCES ${W4_NATIVE}/vendor/wasm3/source/*.c)
-# m3_compile.c (+ m3_exec.h next to it) with a fix and a loop interrupt, see cmake/PatchWasm3.cmake
-set(W3_COMPILE_SRC ${W4_NATIVE}/vendor/wasm3/source/m3_compile.c)
-set(W3_COMPILE_FIXED ${CMAKE_BINARY_DIR}/wasm3/m3_compile.c)
-execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${W3_COMPILE_SRC} -DDST=${W3_COMPILE_FIXED}
-    -P ${CMAKE_SOURCE_DIR}/cmake/PatchWasm3.cmake COMMAND_ERROR_IS_FATAL ANY)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${W3_COMPILE_SRC}
-    ${W4_NATIVE}/vendor/wasm3/source/m3_exec.h ${CMAKE_SOURCE_DIR}/cmake/PatchWasm3.cmake)
-list(REMOVE_ITEM WASM3_SOURCES ${W3_COMPILE_SRC})
-list(APPEND WASM3_SOURCES ${W3_COMPILE_FIXED})
+set(W4_CORE ${CMAKE_SOURCE_DIR}/src/core)
+file(GLOB WASM3_SOURCES ${CMAKE_SOURCE_DIR}/src/wasm3/*.c)
 add_library(w4core STATIC
-    ${W4_NATIVE}/src/runtime.c
-    ${W4_NATIVE}/src/apu.c
-    ${W4_NATIVE}/src/framebuffer.c
-    ${W4_NATIVE}/src/util.c
-    ${W4_NATIVE}/src/backend/wasm_wasm3.c
+    ${W4_CORE}/runtime.c
+    ${W4_CORE}/apu.c
+    ${W4_CORE}/framebuffer.c
+    ${W4_CORE}/util.c
+    ${W4_CORE}/backend/wasm_wasm3.c
     ${WASM3_SOURCES}
     src/common/bundle.c
     src/common/cart.c
@@ -61,8 +47,8 @@ add_library(w4core STATIC
     src/common/palette.c)
 set_source_files_properties(src/common/bundle.c src/common/cart.c src/common/hashrun.c src/common/palette.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
 target_include_directories(w4core PUBLIC
-    ${W4_NATIVE}/src
-    ${W4_NATIVE}/vendor/wasm3/source
+    ${W4_CORE}
+    src/wasm3
     src/common)
 find_library(MATH_LIB m)
 if (MATH_LIB)
@@ -70,8 +56,8 @@ if (MATH_LIB)
 endif ()
 # Third-party code: don't drown our warnings in theirs.
 set_source_files_properties(${WASM3_SOURCES}
-    ${W4_NATIVE}/src/runtime.c ${W4_NATIVE}/src/apu.c ${W4_NATIVE}/src/framebuffer.c
-    ${W4_NATIVE}/src/util.c ${W4_NATIVE}/src/backend/wasm_wasm3.c
+    ${W4_CORE}/runtime.c ${W4_CORE}/apu.c ${W4_CORE}/framebuffer.c
+    ${W4_CORE}/util.c ${W4_CORE}/backend/wasm_wasm3.c
     PROPERTIES COMPILE_OPTIONS "-w")
 
 set(W4N_WARNINGS "")

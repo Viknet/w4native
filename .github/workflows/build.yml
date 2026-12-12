@@ -52,8 +52,7 @@ jobs:
       - name: Fetch submodules
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git submodule update --init --depth 1 third_party/wasm4 third_party/SDL
-          git -C third_party/wasm4 submodule update --init --depth 1 runtimes/native/vendor/wasm3
+          git submodule update --init --depth 1 third_party/SDL
 
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=MinSizeRel -DW4N_SYSTEM_SDL3=OFF
@@ -98,8 +97,7 @@ jobs:
 
       - name: Fetch submodules
         run: |
-          git submodule update --init --depth 1 third_party/wasm4 third_party/SDL
-          git -C third_party/wasm4 submodule update --init --depth 1 runtimes/native/vendor/wasm3
+          git submodule update --init --depth 1 third_party/SDL
 
       - name: Configure
         run: >
@@ -138,11 +136,6 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - name: Fetch submodules
-        run: |
-          git submodule update --init --depth 1 third_party/wasm4
-          git -C third_party/wasm4 submodule update --init --depth 1 runtimes/native/vendor/wasm3
 
       - name: Install build and test dependencies
         run: |

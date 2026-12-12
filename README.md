@@ -52,9 +52,8 @@ Builds for Linux (x86-64, arm64), macOS (universal) and UEFI are on the [Release
 You need CMake ≥ 3.20, a C11 compiler and Git. For the default build, also install SDL3 ≥ 3.2 (`sdl3` on Arch, `libsdl3-dev` on Debian/Ubuntu, `brew install sdl3` on macOS).
 
 ```
-git clone --recurse-submodules=third_party/wasm4 https://github.com/Viknet/w4native
+git clone https://github.com/Viknet/w4native
 cd w4native
-git -C third_party/wasm4 submodule update --init runtimes/native/vendor/wasm3
 
 cmake -S . -B build
 cmake --build build -j

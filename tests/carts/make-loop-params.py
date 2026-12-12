@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: ISC
 # Writes loop-params.wasm: a regression cart for a wasm3 bug (fixed by
-# cmake/PatchWasm3.cmake) where `br` from inside a nested block back to a loop
+# src/wasm3/m3_compile.c, see src/wasm3/README.md) where `br` from inside a nested block back to a loop
 # that takes parameters restarted the loop with its old parameters, so it never
 # ended. start() runs such a loop (i = 0; loop (param i32) ... br 1 with i+1
 # until i == 10) and writes the iteration count, 11, into the framebuffer.
