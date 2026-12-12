@@ -5,22 +5,54 @@ From [wasm3/wasm3](https://github.com/wasm3/wasm3), commit
 directory `source/`: the interpreter only. The `m3_api_*` host APIs (libc,
 WASI, uvwasi, tracer) are left out. MIT licence, see `LICENSE`.
 
-Changes, marked `w4native` in the source:
+w4native extends it to **WebAssembly 2.0, without SIMD**: it passes the
+official 2.0 core test suite (`make spec-test`, see below). Changes are
+marked `w4native` in the source.
 
-- `m3_compile.c`, `Compile_Branch`: an unconditional `br` back to a loop that
-  takes parameters now passes the branch operands as the loop's parameters.
-  Before, the loop restarted with its old parameters, so loops such as
-  AssemblyScript's array loops never ended (the tankle cart hung at load).
-  `br_if` already did this; current upstream wasm3 does the same for `br`.
+**WebAssembly 2.0**
+- Module instances as in the spec's store (`m3_env.c`, `m3_bind.c`): a memory
+  belongs to a module instance (the memory header points to its `M3Memory`;
+  a host-provided memory, like WASM-4's, is still the runtime's own).
+  `m3_LinkMemory`, `m3_LinkGlobal`, `m3_LinkTable` and `m3_LinkWasmFunction`
+  connect an instance's imports to another instance's exports, with the
+  spec's type and limits checks; a function imported that way runs through a
+  `CallForeign` thunk with its own memory.
+- Tables (`m3_parse.c`, `m3_env.c`): the table section, table imports and
+  exports, any number of `funcref`/`externref` tables; element segments in
+  all eight forms, data segments in all three, the DataCount section;
+  instantiation in 2.0 order with per-segment bounds checks.
+- Reference types: `funcref`/`externref` values (64-bit slots, `i64` on the
+  compiler's operand stack), `ref.null`, `ref.is_null`, `ref.func`, typed
+  `select`.
+- Instructions (`m3_compile.c`, `m3_exec.h`): `table.get/set/size/grow/fill/
+  copy/init`, `elem.drop`, `memory.init`, `data.drop`, `call_indirect` on any
+  table; `0xFC` sub-opcodes are read as LEB128.
+- Validation (`m3_validate.c`, new, ISC): a strict decoder and validator run
+  at the start of `m3_ParseModule`; malformed or invalid modules are rejected
+  as browsers reject them. Function bodies with SIMD instructions are checked
+  up to the first one and accepted (wasm3 fails only if such a function runs).
+
+**Fixes**
+- `Compile_Branch`: an unconditional `br` back to a loop that takes
+  parameters passes the branch operands as the loop's parameters (before, the
+  loop restarted with its old parameters; the tankle cart hung at load).
   Test cart: `tests/carts/loop-params.wasm`.
-- `m3_compile.c`, `Compile_SelectTyped`: typed `select` (opcode `0x1c`,
-  `select t` from the reference-types proposal) compiles like `select`.
-  wasm3 had no entry for it, so carts whose compiler emits it (franca: the
-  mandelbrot cart on wasm4.org) failed to compile `update` and showed
-  nothing. Test cart: `tests/carts/typed-select.wasm`.
+- `m3_exec.h`: an `f32` in the `f64` FP register is kept bit for bit
+  (`d_regRead`/`d_regWrite`); converting on every move quieted signaling
+  NaNs. Rounding (`ceil`, `floor`, `trunc`, `nearest`) of a NaN gives a quiet
+  NaN.
+- `Compile_Select` / `Compile_SelectTyped`: `select` in unreachable code with
+  missing operands.
+
+**For w4native**
 - `m3_exec.h`, `op_Loop`, and `m3_compile.c` (definitions): every loop
   iteration checks `w4n_interrupt`; when the host sets it, the cart traps
   with `w4n_errInterrupted`. W4.efi uses it to stop carts that hang.
+
+Regression carts in the golden test: `tests/carts/loop-params.wasm`,
+`typed-select.wasm` and `wasm2-features.wasm` (tables, references, passive
+segments, bulk memory and multi-value; its text is in `tests/carts/src`).
+Their hashes were checked against V8.
 
 ## Spec tests (development only)
 

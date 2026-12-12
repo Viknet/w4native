@@ -7,7 +7,7 @@ carts, with no browser. It runs on Linux and macOS, on x86-64 and ARM64, and
 on bare PC firmware (UEFI).
 
 - **Small and self-contained:** on Linux a ~180 KB static binary with no library dependencies at all, not even libc; it runs on any distribution.
-- **Upstream core:** the [WASM-4 runtime core](https://github.com/aduros/wasm4/tree/main/runtimes/native) and the [wasm3](https://github.com/wasm3/wasm3) interpreter, included in this repository (wasm3 with two small fixes, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **Upstream core:** the [WASM-4 runtime core](https://github.com/aduros/wasm4/tree/main/runtimes/native) and the [wasm3](https://github.com/wasm3/wasm3) interpreter, included in this repository. wasm3 is extended to **WebAssembly 2.0 without SIMD** and passes the official 2.0 core test suite (see [src/wasm3/README.md](src/wasm3/README.md)), so carts from newer toolchains run too.
 - **Own platform layers:** Wayland or X11 and PipeWire, PulseAudio or ALSA on Linux; AppKit and Core Audio on macOS. Integer scaling, HiDPI, fullscreen, audio, up to 4 gamepads with hot-plug, savestates, screenshots.
 - **Display palettes:** swap the 4 colours on the fly; 140 palettes from [Lospec](https://lospec.com/palette-list/) are included.
 - **Bundled carts:** boots carts bundled with `w4 bundle`.
@@ -79,6 +79,8 @@ Tested so far on Linux x86-64 (Wayland and X11, PipeWire and ALSA) and on a PC w
 ## Tests
 
 `w4native-headless` runs a cart deterministically, without a window or audio, and hashes every video frame and all audio output. `tests/run.sh` runs the carts in `tests/carts/` for 1500 frames with scripted input from `tests/input/`, then compares the hashes with `tests/golden/hashes.txt`. The hashes match across GCC and Clang, x86-64 and ARM64, Linux, macOS and UEFI.
+
+`make spec-test` runs the official WebAssembly 2.0 core test suite against the interpreter (development only: it downloads the suite and needs wabt or wasm-tools; see [src/wasm3/README.md](src/wasm3/README.md)).
 
 To rebuild the test carts from the upstream examples, run `scripts/build-carts.sh` (needs clang and wasm-ld).
 

@@ -10,7 +10,7 @@ software, which is what this file is for: **ship it with every binary.**
 | Component | Version | Licence | Where | In which binaries |
 |---|---|---|---|---|
 | [WASM-4](https://github.com/aduros/wasm4) runtime core | `a79314d` | ISC | `src/core` (vendored, one change), test cart sources in `tests/carts/src` | all |
-| [wasm3](https://github.com/wasm3/wasm3) interpreter | `d77cd81` (as pinned by WASM-4) | MIT | `src/wasm3` (vendored, three changes) | all |
+| [wasm3](https://github.com/wasm3/wasm3) interpreter | `d77cd81` (as pinned by WASM-4) | MIT | `src/wasm3` (vendored, extended to WebAssembly 2.0) | all |
 | [musl](https://musl.libc.org) math functions | 1.2.5 | MIT | `src/libc/musl` | Linux binaries, `W4.efi` |
 | Test carts | built from WASM-4 `examples/` | ISC | `tests/carts/*.wasm` | none (test data) |
 | Colour palettes | from Lospec | no licence stated, credited | `palettes/` | data shipped with the players |
@@ -59,11 +59,13 @@ player for its carts and is not affiliated with or endorsed by it.
 ## 2. wasm3 (MIT)
 
 Vendored in `src/wasm3` (the interpreter from `source/`; the `m3_api_*` host
-APIs are left out). Unmodified except `m3_compile.c` and `m3_exec.h`: one
-fix (an unconditional branch back to a loop with parameters now passes the
-operands) and two additions (typed `select`, and a check on every loop
-iteration of a flag the host sets to stop a cart that hangs), marked `w4native` in the source and
-described in `src/wasm3/README.md`.
+APIs are left out) and modified by w4native: it was extended to
+WebAssembly 2.0 without SIMD (module instances, tables, reference types,
+bulk memory and table instructions, a strict validator in the new file
+`m3_validate.c`), with some fixes and a stop flag for hung carts. The
+changes are marked `w4native` in the source and listed in
+`src/wasm3/README.md`; they are under w4native's ISC licence, the rest
+under wasm3's MIT licence below.
 
 Individual source files name Steven Massey and Volodymyr Shymanskyy.
 
