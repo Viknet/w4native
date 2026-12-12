@@ -1,0 +1,44 @@
+## @file
+#  The upstream WASM-4 runtime core + wasm3 interpreter, unmodified, plus the
+#  pure-C shared code of w4native, built against W4Libc.
+#  SPDX-License-Identifier: ISC  (third-party parts: see THIRD_PARTY_NOTICES.md)
+##
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = W4Core
+  FILE_GUID      = 0c94e7a3-5b2d-4f81-96e0-3a8d1b7c5f24
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 0.1
+  LIBRARY_CLASS  = W4Core
+
+[Sources]
+  ../../../third_party/wasm4/runtimes/native/src/apu.c
+  ../../../third_party/wasm4/runtimes/native/src/framebuffer.c
+  ../../../third_party/wasm4/runtimes/native/src/runtime.c
+  ../../../third_party/wasm4/runtimes/native/src/util.c
+  ../../../third_party/wasm4/runtimes/native/src/backend/wasm_wasm3.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_bind.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_code.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_compile.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_core.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_env.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_exec.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_function.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_info.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_module.c
+  ../../../third_party/wasm4/runtimes/native/vendor/wasm3/source/m3_parse.c
+  ../../../src/common/bundle.c
+  ../../../src/common/hashrun.c
+  ../../../src/common/palette.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  W4Pkg/W4Pkg.dec
+
+[LibraryClasses]
+  W4Libc
+
+[BuildOptions]
+  # Third-party code as-is: no warnings-as-errors, builtins on, -O2 like the
+  # desktop build. The include paths reach the core and wasm3 headers.
+  GCC:*_*_X64_CC_FLAGS = -nostdinc -fbuiltin -fno-math-errno -std=gnu11 -O2 -w -Wno-error -I$(WORKSPACE)/../third_party/wasm4/runtimes/native/src -I$(WORKSPACE)/../third_party/wasm4/runtimes/native/vendor/wasm3/source -I$(WORKSPACE)/../src/common

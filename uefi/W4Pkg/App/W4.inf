@@ -1,0 +1,48 @@
+## @file
+#  W4.efi - WASM-4 player for UEFI boot services (w4native).
+#  SPDX-License-Identifier: ISC
+##
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = W4
+  FILE_GUID      = 2d7e4b19-6c3a-4f85-b0d2-9a1e5c8f7b36
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 0.1
+  ENTRY_POINT    = UefiMain
+
+[Sources]
+  W4.h
+  Files.c
+  Headless.c
+  Log.c
+  Main.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  W4Pkg/W4Pkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  UefiBootServicesTableLib
+  UefiRuntimeServicesTableLib
+  MemoryAllocationLib
+  BaseMemoryLib
+  BaseLib
+  PrintLib
+  DevicePathLib
+  W4Core
+  W4Libc
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gEfiShellProtocolGuid
+  gEfiShellParametersProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiFileInfoGuid
+
+[BuildOptions]
+  # The core's headers (runtime.h, wasm.h, window.h) and the shared code.
+  GCC:*_*_X64_CC_FLAGS = -I$(WORKSPACE)/../third_party/wasm4/runtimes/native/src -I$(WORKSPACE)/../src/common

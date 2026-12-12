@@ -3,3 +3,5 @@ build-*/
 *.disk
 compile_commands.json
 .cache/
+build-uefi/
+third_party/edk2/

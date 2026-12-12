@@ -12,6 +12,8 @@ software, which is what this file is for: **ship it with every binary.**
 | [WASM-4](https://github.com/aduros/wasm4) runtime core | `a79314d` | ISC | `third_party/wasm4` (submodule) | all |
 | [wasm3](https://github.com/wasm3/wasm3) interpreter | as pinned by WASM-4 | MIT | `third_party/wasm4/runtimes/native/vendor/wasm3` | all |
 | [SDL 3](https://libsdl.org) and the code bundled inside it (§3) | 3.4.20 | zlib, plus the licences in §3 | `third_party/SDL` (submodule) or the system library | `w4native` |
+| [EDK2](https://github.com/tianocore/edk2) MdePkg libraries | edk2-stable202611 | BSD-2-Clause-Patent | fetched by `scripts/build-uefi.sh` | `W4.efi` |
+| [musl](https://musl.libc.org) math functions | 1.2.5 | MIT | `uefi/W4Pkg/Libc/musl` | `W4.efi` |
 | Test carts | built from WASM-4 `examples/` | ISC | `tests/carts/*.wasm` | none (test data) |
 | Colour palettes | from Lospec | no licence stated, credited | `palettes/` | data shipped next to `w4native` |
 
@@ -445,7 +447,110 @@ OF THIS SOFTWARE.
 
 ---
 
-## 4. Colour palettes (`palettes/`)
+## 4. UEFI build (`W4.efi`)
+
+`W4.efi` contains §1 and §2 plus the two components below. It contains no
+SDL code, so §3 doesn't apply to it.
+
+### 4.1 EDK2 (BSD-2-Clause-Patent)
+
+`W4.efi` is built with the EDK2 build system and statically links its
+MdePkg libraries: the UEFI application entry point, BaseLib,
+BaseMemoryLib, PrintLib, MemoryAllocationLib, UefiLib, DevicePathLib and the
+boot/runtime services table libraries. EDK2 itself isn't part of this
+repository; `scripts/build-uefi.sh` fetches it.
+
+```
+Copyright (c) 2019, TianoCore and contributors.  All rights reserved.
+
+SPDX-License-Identifier: BSD-2-Clause-Patent
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+Subject to the terms and conditions of this license, each copyright holder
+and contributor hereby grants to those receiving rights under this license
+a perpetual, worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+(except for failure to satisfy the conditions of this license) patent
+license to make, have made, use, offer to sell, sell, import, and otherwise
+transfer this software, where such license applies only to those patent
+claims, already acquired or hereafter acquired, licensable by such copyright
+holder or contributor that are necessarily infringed by:
+
+(a) their Contribution(s) (the licensed copyrights of copyright holders and
+    non-copyrightable additions of contributors, in source or binary form)
+    alone; or
+
+(b) combination of their Contribution(s) with the work of authorship to
+    which such Contribution(s) was added by such copyright holder or
+    contributor, if, at the time the Contribution is added, such addition
+    causes such combination to be necessarily infringed. The patent license
+    shall not apply to any other combinations which include the
+    Contribution.
+
+Except as expressly stated above, no rights or licenses from any copyright
+holder or contributor is granted under this license, whether expressly, by
+implication, estoppel or otherwise.
+
+DISCLAIMER
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+### 4.2 musl (MIT) — `uefi/W4Pkg/Libc/musl/`
+
+These files are unmodified from musl 1.2.5: `ceil`, `ceilf`, `floor`,
+`floorf`, `trunc`, `truncf`, `rint`, `rintf`, `powf` with its data tables,
+and the `__math_*f` error helpers. They come with the internal headers
+`libm.h`, `fp_arch.h`, `powf_data.h` and `exp2f_data.h`. `libm.h` has one
+added line, an include of the `hidden` visibility macro. The full musl
+copyright file is in `uefi/W4Pkg/Libc/musl/COPYRIGHT`.
+
+```
+Copyright © 2005-2020 Rich Felker, et al.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+`powf` and its tables are by Szabolcs Nagy, originally from ARM's
+optimized-routines; the same code is in glibc. That is why `W4.efi`
+reproduces the desktop build's audio hashes.
+
+## 5. Colour palettes (`palettes/`)
 
 The 140 four-colour `.hex` palettes come, unmodified, from the
 [Lospec Palette List](https://lospec.com/palette-list/). Lospec states no
@@ -453,7 +558,7 @@ licence for them. Each palette is credited to its author, with a link, in
 [palettes/CREDITS.md](palettes/CREDITS.md), which is installed alongside the
 palettes.
 
-## 5. Not included
+## 6. Not included
 
-- Build tools: CMake, the C compiler, clang/wasm-ld for `scripts/build-carts.sh`, `wayland-scanner`. Using them adds no code from them to w4native beyond what is listed above.
+- Build tools: CMake, the C compiler, clang/wasm-ld for `scripts/build-carts.sh`, `wayland-scanner`, the EDK2 BaseTools, QEMU, OVMF and the UEFI Shell used by `tests/run-uefi.sh`. Using them adds no code from them to w4native beyond what is listed above.
 - Runtime system libraries the static SDL build loads at run time if present: libc, X11/Xext/Xrandr/…, Wayland, libdecor, xkbcommon, EGL/GL/Vulkan, PipeWire, PulseAudio, ALSA, libudev, dbus. They are part of the user's OS and are not shipped with w4native.

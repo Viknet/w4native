@@ -1,0 +1,47 @@
+## @file
+#  Freestanding C library subset for the WASM-4 core and wasm3 (see README.md).
+#  SPDX-License-Identifier: ISC  (musl/: MIT, see musl/COPYRIGHT)
+##
+[Defines]
+  INF_VERSION    = 0x00010005
+  BASE_NAME      = W4Libc
+  FILE_GUID      = 6e0b3d52-9a4f-4c17-8b2e-1f7d5a9c3e60
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 0.1
+  LIBRARY_CLASS  = W4Libc
+
+[Sources]
+  Alloc.c
+  Libgcc.c
+  Math.c
+  Printf.c
+  String.c
+  musl/ceil.c
+  musl/ceilf.c
+  musl/exp2f_data.c
+  musl/floor.c
+  musl/floorf.c
+  musl/__math_invalidf.c
+  musl/__math_oflowf.c
+  musl/__math_uflowf.c
+  musl/__math_xflowf.c
+  musl/powf.c
+  musl/powf_data.c
+  musl/rint.c
+  musl/rintf.c
+  musl/trunc.c
+  musl/truncf.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  W4Pkg/W4Pkg.dec
+
+[LibraryClasses]
+  BaseMemoryLib
+  MemoryAllocationLib
+
+[BuildOptions]
+  # Our own headers only (Libc/include), compiler builtins on, C11 semantics.
+  # No LTO: the compiler emits calls to memcpy, __popcountdi2 etc. late in
+  # LTO code generation, after it would have dropped LTO-compiled definitions.
+  GCC:*_*_X64_CC_FLAGS = -nostdinc -fbuiltin -fno-math-errno -std=gnu11 -O2 -w -Wno-error -fno-lto
