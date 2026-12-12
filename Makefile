@@ -126,6 +126,10 @@ $(UEFI_BUILD)/W4.efi: $(call uobj,$(UEFI_APP_SRC) $(UEFI_RT_SRC) $(UEFI_CORE_SRC
 $(UEFI_BUILD)/Launcher.efi: $(call uobj,$(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC) src/libc/string.c)
 	$(UEFI_CC) $(UEFI_LDFLAGS) -o $@ $^
 
+# Flags and VERSION live here: rebuild everything when this file changes.
+$(CORE_OBJ) $(COMMON_OBJ) $(LIBC_OBJ) $(PLAYER_OBJ) $(HEADLESS_OBJ) \
+$(call uobj,$(UEFI_APP_SRC) $(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC) $(UEFI_CORE_SRC) $(UEFI_LIBC_SRC)): Makefile
+
 # --- targets -----------------------------------------------------------------
 .PHONY: all player headless uefi test test-uefi stick install clean
 uefi: $(UEFI_BUILD)/W4.efi $(UEFI_BUILD)/Launcher.efi
