@@ -24,6 +24,7 @@
 #include "m3_env.h"
 #include "m3_function.h"
 #include "m3_compile.h"
+#include "m3_exec_defs.h"
 #include "wasm3.h"
 
 // --- a small JSON reader ------------------------------------------------------
@@ -657,10 +658,96 @@ static void command (const Json* c) {
     }
 }
 
+// --- differential fuzzing (scripts/fuzz-diff.sh) ----------------------------------
+
+static uint64_t fnv64 (uint64_t h, const uint8_t* p, size_t n) {
+    while (n--) h = (h ^ *p++) * 0x100000001b3ull;
+    return h;
+}
+
+// --invoke-all FILE.wasm: instantiate a module without imports, call every
+// exported function in export order with fixed arguments, print each result
+// (bits) or "trap"; then every exported global and a hash of the memory.
+// tests/spec/fuzz-v8.mjs prints the same for V8.
+// JavaScript numbers can't carry NaN payloads, so NaNs print as "nan" (the
+// spec suite checks exact NaN bits).
+static void printValue (u8 t, uint64_t v) {
+    if (t == c_m3Type_f32 && ((uint32_t)v & 0x7fffffff) > 0x7f800000) printf(" nan");
+    else if (t == c_m3Type_f64 && (v & 0x7fffffffffffffffull) > 0x7ff0000000000000ull) printf(" nan");
+    else if (t == c_m3Type_i32 || t == c_m3Type_f32) printf(" %08x", (unsigned)(uint32_t)v);
+    else if (t == c_m3Type_funcref || t == c_m3Type_externref) printf(" %s", v ? "ref" : "null");
+    else printf(" %016llx", (unsigned long long)v);
+}
+
+static void printName (const M3Export* e) {         // hex: names may hold any bytes
+    for (u32 i = 0; i < e->nameLength; i++) printf("%02x", (unsigned)(uint8_t)e->name[i]);
+}
+
+static int invokeAll (const char* file) {
+    Instance in;
+    const char* why = NULL;
+    dirPrefix[0] = 0;
+    LoadResult lr = loadModule(file, &in, &why);
+    if (lr == LOAD_MALFORMED || lr == LOAD_UNLINKABLE) { printf("load error\n"); fprintf(stderr, "load error: %s\n", why); return 0; }
+    if (lr == LOAD_TRAP) {                  // no instance to call into (as in V8)
+        printf("start: trap\n");
+        return 0;
+    }
+    IM3Module m = in.module;
+    for (u32 e = 0; e < m->numExports; e++) {
+        if (m->exports[e].kind != 0) continue;
+        IM3Function f = &m->functions[m->exports[e].index];
+        printName(&m->exports[e]);
+        printf(":");
+        M3Result r = f->compiled ? NULL : CompileFunction(f);
+        u32 nArgs = f->funcType->numArgs, nRets = f->funcType->numRets;
+        uint64_t args[64] = {0}, rets[64] = {0};
+        const void* argp[64]; const void* retp[64];
+        for (u32 i = 0; i < nArgs && i < 64; i++) {
+            u8 t = f->funcType->types[nRets + i];
+            if (t == c_m3Type_i32) args[i] = 1;
+            else if (t == c_m3Type_i64) args[i] = 2;
+            else if (t == c_m3Type_f32) { float x = 3.5f; memcpy(&args[i], &x, 4); }
+            else if (t == c_m3Type_f64) { double x = 4.25; memcpy(&args[i], &x, 8); }
+            argp[i] = &args[i];
+        }
+        if (!r) r = m3_Call(f, nArgs, argp);
+        if (r) {
+            printf(strstr(r, "stack overflow") ? " exhaustion\n" : " trap\n");
+            continue;
+        }
+        for (u32 i = 0; i < nRets && i < 64; i++) retp[i] = &rets[i];
+        m3_GetResults(f, nRets, retp);
+        for (u32 i = 0; i < nRets; i++) printValue(f->funcType->types[i], rets[i]);
+        printf("\n");
+    }
+    for (u32 e = 0; e < m->numExports; e++) {
+        if (m->exports[e].kind == 3) {
+            IM3Global g = &m->globals[m->exports[e].index];
+            while (g->link) g = g->link;
+            printf("global "); printName(&m->exports[e]);
+            printf(":");
+            printValue(g->type, (uint64_t)g->i64Value);
+            printf("\n");
+        } else if (m->exports[e].kind == 2 && m->memory && m->memory->mallocated) {
+            printf("memory "); printName(&m->exports[e]);
+            printf(": %u pages, %016llx\n", m->memory->numPages,
+                   (unsigned long long)fnv64(0xcbf29ce484222325ull, m3MemData(m->memory->mallocated), m->memory->mallocated->length));
+        }
+    }
+    return 0;
+}
+
 int main (int argc, char** argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s FILE.json [--verbose]\n", argv[0]);
+        fprintf(stderr, "usage: %s FILE.json [--verbose]\n       %s --invoke-all FILE.wasm\n", argv[0], argv[0]);
         return 2;
+    }
+    if (!strcmp(argv[1], "--invoke-all") && argc > 2) {
+        env = m3_NewEnvironment();
+        store = m3_NewRuntime(env, 64 * 1024, NULL);
+        makeSpectest();
+        return invokeAll(argv[2]);
     }
     verbose = argc > 2 && !strcmp(argv[2], "--verbose");
     const char* file = argv[1];

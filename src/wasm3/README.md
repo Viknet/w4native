@@ -41,8 +41,10 @@ marked `w4native` in the source.
   (`d_regRead`/`d_regWrite`); converting on every move quieted signaling
   NaNs. Rounding (`ceil`, `floor`, `trunc`, `nearest`) of a NaN gives a quiet
   NaN.
-- `Compile_Select` / `Compile_SelectTyped`: `select` in unreachable code with
-  missing operands.
+- `CompileBlockStatements`: unreachable code (after `unreachable`, `br`,
+  `br_table` or `return`, up to the block's `else` or `end`) is skipped, not
+  compiled. The validator checks it; compiling it read missing operands from
+  the enclosing block, which could reject valid modules (found by fuzzing).
 
 **For w4native**
 - `m3_exec.h`, `op_Loop`, and `m3_compile.c` (definitions): every loop
@@ -65,3 +67,14 @@ installed, and runs each converted set (they encode some constructs
 differently). `make spec-test SPEC="table_grow call_indirect"` runs only
 those files; `scripts/spec-tests.sh build/x86_64/spec-runner NAME --verbose`
 lists every failure.
+
+## Differential fuzzing (development only)
+
+`scripts/fuzz-diff.sh build/x86_64/spec-runner [FIRST_SEED] [COUNT]` generates
+random valid 2.0 modules without SIMD with `wasm-tools smith`, calls every
+exported function in this wasm3 (`spec-runner --invoke-all`) and in V8
+(`tests/spec/fuzz-v8.mjs`, Node) and compares results, traps, exported
+globals and memory. Mismatching modules are kept in `build/fuzz/`. NaNs are
+compared as "nan" (JavaScript numbers lose their payloads) and stack
+exhaustion is not compared (the engines' limits differ). Seeds 1-600: all
+600 match.

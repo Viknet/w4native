@@ -2179,18 +2179,6 @@ M3Result  Compile_Select  (IM3Compilation o, m3opcode_t i_opcode)
 {
     M3Result result = m3Err_none;
 
-    // w4native: in unreachable code the operands may be missing; the
-    // result is a placeholder of the operands' type (any type will do).
-    if (IsStackPolymorphic (o) and o->stackIndex - o->block.blockStackIndex < 3)
-    {
-        u8 known = GetStackTypeFromTop (o, 1);
-        if (known == c_m3Type_none) known = GetStackTypeFromTop (o, 2);
-        for (int i = 0; i < 3; ++i)
-_           (Pop (o));
-_       (PushAllocatedSlot (o, known == c_m3Type_none ? c_m3Type_i32 : known));
-        goto _catch;
-    }
-
     u16 slots [3] = { c_slotUnused, c_slotUnused, c_slotUnused };
 
     u8 type = GetStackTypeFromTop (o, 1); // get type of selection
@@ -2283,14 +2271,6 @@ _   (ReadLEB_u32 (& count, & o->wasm, o->wasmEnd));
 _   (ReadLEB_i7 (& valueType, & o->wasm, o->wasmEnd));
     u8 type;
 _   (NormalizeType (& type, valueType));
-
-    if (IsStackPolymorphic (o) and o->stackIndex - o->block.blockStackIndex < 3)
-    {                                                   // unreachable code, operands missing
-        for (int i = 0; i < 3; ++i)
-_           (Pop (o));
-_       (PushAllocatedSlot (o, type));
-        goto _catch;
-    }
 
     _throwif (m3Err_typeMismatch, GetStackTypeFromTop (o, 1) != StackTypeOf (type));
 _   (Compile_Select (o, 0x1b));
@@ -2841,6 +2821,62 @@ IM3OpInfo  GetOpInfo  (m3opcode_t opcode)
     return NULL;
 }
 
+// w4native: code after unreachable, br, br_table or return (until the else or
+// end of the block) is never executed. It is skipped instead of compiled: the
+// validator (m3_validate.c) has checked it, and compiling it with the
+// missing operands read the enclosing block's stack, which could fail on
+// valid modules. A nested block, loop or if is skipped to its end.
+static M3Result  SkipLEB  (IM3Compilation o)
+{
+    while (o->wasm < o->wasmEnd)
+        if (not (* o->wasm++ & 0x80)) return m3Err_none;
+    return m3Err_wasmUnderrun;
+}
+
+static M3Result  SkipBytes  (IM3Compilation o, u32 n)
+{
+    if ((u32) (o->wasmEnd - o->wasm) < n) return m3Err_wasmUnderrun;
+    o->wasm += n;
+    return m3Err_none;
+}
+
+static M3Result  SkipInstruction  (IM3Compilation o, m3opcode_t i_opcode, u32 * io_depth)
+{
+    M3Result result = m3Err_none;
+    u32 n;
+    switch (i_opcode)
+    {
+    case 0x02: case 0x03: case 0x04: (* io_depth)++; _ (SkipLEB (o)); break;     // block type (s33)
+    case 0x0b: (* io_depth)--; break;
+    case 0x0c: case 0x0d: case 0x10: case 0x20: case 0x21: case 0x22: case 0x23: case 0x24:
+    case 0x25: case 0x26: case 0x41: case 0x42: case 0xd2:
+        _ (SkipLEB (o)); break;
+    case 0x0e: _ (ReadLEB_u32 (& n, & o->wasm, o->wasmEnd)); for (u32 i = 0; i <= n; ++i) _ (SkipLEB (o)); break;
+    case 0x11: _ (SkipLEB (o)); _ (SkipLEB (o)); break;
+    case 0x1c: _ (ReadLEB_u32 (& n, & o->wasm, o->wasmEnd)); _ (SkipBytes (o, n)); break;
+    case 0x3f: case 0x40: case 0xd0: _ (SkipBytes (o, 1)); break;
+    case 0x43: _ (SkipBytes (o, 4)); break;
+    case 0x44: _ (SkipBytes (o, 8)); break;
+    default:
+        if (i_opcode >= 0x28 and i_opcode <= 0x3e) { _ (SkipLEB (o)); _ (SkipLEB (o)); }       // memarg
+        else if ((i_opcode >> 8) == c_waOp_extended)
+        {
+            switch (i_opcode & 0xff)
+            {
+            case 8:  _ (SkipLEB (o)); _ (SkipBytes (o, 1)); break;
+            case 10: _ (SkipBytes (o, 2)); break;
+            case 11: _ (SkipBytes (o, 1)); break;
+            case 9: case 13: case 15: case 16: case 17: _ (SkipLEB (o)); break;
+            case 12: case 14: _ (SkipLEB (o)); _ (SkipLEB (o)); break;
+            default: break;                                     // 0..7: no immediates
+            }
+        }
+        break;
+    }
+    _catch: return result;
+}
+
+
 M3Result  CompileBlockStatements  (IM3Compilation o)
 {
     M3Result result = m3Err_none;
@@ -2874,6 +2910,35 @@ _       (Read_opcode (& opcode, & o->wasm, o->wasmEnd));                log_opco
             default:
                 _throw(m3Err_restrictedOpcode);
             }
+        }
+
+        // w4native: dead code (see SkipInstruction)
+        if (IsStackPolymorphic (o) and o->function and opcode != c_waOp_else and opcode != c_waOp_end)
+        {
+#if d_m3CascadedOpcodes
+            if (opcode == c_waOp_extended)
+            {
+                u32 sub;
+_               (ReadLEB_u32 (& sub, & o->wasm, o->wasmEnd));
+                opcode = (opcode << 8) | (sub & 0xff);
+            }
+#endif
+            u32 depth = 0;
+_           (SkipInstruction (o, opcode, & depth));
+            while (depth)                       // a nested block, loop or if: to its end
+            {
+_               (Read_opcode (& opcode, & o->wasm, o->wasmEnd));
+#if d_m3CascadedOpcodes
+                if (opcode == c_waOp_extended)
+                {
+                    u32 sub;
+_                   (ReadLEB_u32 (& sub, & o->wasm, o->wasmEnd));
+                    opcode = (opcode << 8) | (sub & 0xff);
+                }
+#endif
+_               (SkipInstruction (o, opcode, & depth));
+            }
+            continue;
         }
 
         IM3OpInfo opinfo = GetOpInfo (opcode);
