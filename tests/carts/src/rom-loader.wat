@@ -5,7 +5,8 @@
 ;; records the size and a checksum; every frame writes them, the memory size,
 ;; the ROM's last byte and a counter kept in the second page into the
 ;; framebuffer, so the golden hashes check the larger memory, the handoff and
-;; that savestates keep the second page.
+;; that savestates keep the second page. Gamepad 2's buttons go there too
+;; (tests/menu: a pad's Start/Select reach a cart that loads a file as them).
 ;;
 ;;   wat2wasm rom-loader.wat -o ../rom-loader.wasm
 ;; The golden test hands it tests/input/rom-loader.rom (tests/run.sh: --rom).
@@ -41,5 +42,6 @@
       (if (result i32) (global.get $size)
         (then (i32.load8_u offset=0xffff (global.get $size)))   ;; the last byte: 0x10000 + size - 1
         (else (i32.const -1))))
-    (i32.store (i32.const 0xb0) (i32.load (i32.const 0x1fff0))))
+    (i32.store (i32.const 0xb0) (i32.load (i32.const 0x1fff0)))
+    (i32.store8 (i32.const 0xb4) (i32.load8_u (i32.const 0x17))))   ;; gamepad 2
 )

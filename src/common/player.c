@@ -89,6 +89,9 @@ static struct {
 
     bool     keys[W4N_KEY_COUNT];
     uint8_t  pads[MAX_PADS];
+    bool     padStart[MAX_PADS], padSelect[MAX_PADS], padGuide[MAX_PADS];
+    bool     startWas, selectWas, guideWas;
+    uint8_t  cartSystem;                 // Start/Select as gamepad 2's Z/X this frame (W4_BUTTON_*)
     uint8_t  suppress[MAX_PADS];         // buttons held when a menu closed: ignored until released
     int      pointerX, pointerY;         // output pixels
     uint8_t  pointerButtons;
@@ -108,7 +111,7 @@ static struct {
     int      pauseSel;
     unsigned navPrev, navLatched;        // held last frame; pressed since then
     int      navRepeat;
-    bool     padMenu;
+    bool     padMenu;                    // a pad asked for the menu: closes a menu
     uint8_t  pointerPrev;
     long     uiFrames;                   // frames since the screen opened
 
@@ -569,6 +572,10 @@ static int clickedY (void) {
 
 static uint8_t keyboardPad (int player);
 
+static uint8_t cartButtons (int player) {
+    return (uint8_t)(keyboardPad(player) | p.pads[player] | (player == 1 ? p.cartSystem : 0));
+}
+
 static void enterMode (int mode) {
     p.mode = mode;
     p.navLatched = 0;
@@ -578,7 +585,7 @@ static void enterMode (int mode) {
     p.pointerPrev = p.pointerButtons;
     p.uiFrames = 0;
     if (mode == MODE_PLAY) {
-        for (int i = 0; i < MAX_PADS; i++) p.suppress[i] = (uint8_t)(keyboardPad(i) | p.pads[i]);
+        for (int i = 0; i < MAX_PADS; i++) p.suppress[i] = cartButtons(i);
     }
 }
 
@@ -1060,7 +1067,32 @@ void w4n_playerSetPad (int index, uint8_t buttons) {
     if (index >= 0 && index < MAX_PADS) p.pads[index] = buttons;
 }
 
-void w4n_playerPadMenu (void) {
+void w4n_playerSetPadSystem (int index, bool start, bool select, bool guide) {
+    if (index < 0 || index >= MAX_PADS) return;
+    p.padStart[index] = start;
+    p.padSelect[index] = select;
+    p.padGuide[index] = guide;
+}
+
+// Once per frame: the pads' Start/Select/Guide (see player.h).
+static void padSystem (void) {
+    bool start = false, select = false, guide = false;
+    for (int i = 0; i < MAX_PADS; i++) {
+        start |= p.padStart[i];
+        select |= p.padSelect[i];
+        guide |= p.padGuide[i];
+    }
+    bool startNew = start && !p.startWas, selectNew = select && !p.selectWas, guideNew = guide && !p.guideWas;
+    p.startWas = start;
+    p.selectWas = select;
+    p.guideWas = guide;
+
+    bool toCart = p.mode == MODE_PLAY && p.romLoader;
+    bool menu = toCart ? guideNew || (start && select && (startNew || selectNew))
+                       : startNew || selectNew || guideNew;
+    p.cartSystem = toCart ? (uint8_t)((select ? W4_BUTTON_X : 0) | (start ? W4_BUTTON_Z : 0)) : 0;
+    if (!menu) return;
+    p.cartSystem = 0;
     if (p.mode == MODE_PLAY) {
         p.pauseSel = 0;
         enterMode(MODE_PAUSE);
@@ -1102,6 +1134,7 @@ static int floorDiv (int a, int b) {
 
 void w4n_playerFrame (void) {
     p.frameCount++;
+    padSystem();
     switch (p.mode) {
         case MODE_PAUSE:   pauseFrame(); return;
         case MODE_BROWSE:  browseFrame(); return;
@@ -1109,7 +1142,7 @@ void w4n_playerFrame (void) {
         default: break;
     }
     for (int i = 0; i < MAX_PADS; i++) {
-        uint8_t b = (uint8_t)(keyboardPad(i) | p.pads[i]);
+        uint8_t b = cartButtons(i);
         p.suppress[i] &= b;              // ignored until released (what closed a menu)
         w4_runtimeSetGamepad(i, (uint8_t)(b & ~p.suppress[i]));
     }

@@ -446,6 +446,12 @@ SetInput (
 {
   UINTN  P;
 
+  // A cart that loads a file (wasm4-metaboy): a pad's Back / Start are
+  // gamepad 2's X / Z (its Game Boy Select / Start).
+  if (mS.RomLoader) {
+    mS.In.Pads[1] |= (UINT8)(((mS.In.PadSystem & 2) ? W4_BUTTON_X : 0) | ((mS.In.PadSystem & 1) ? W4_BUTTON_Z : 0));
+  }
+
   for (P = 0; P < 4; P++) {
     mS.Ignore[P] &= mS.In.Pads[P];      // released: counts again
     w4_runtimeSetGamepad ((int)P, mS.In.Pads[P] & ~mS.Ignore[P]);
@@ -555,7 +561,9 @@ PlayCart (
       w4_runtimeUnserialize (mS.State);
     }
 
-    if (mS.In.Menu) {
+    // For a cart that loads a file, Start / Back go to the cart: the menu is
+    // Esc, Guide, or Start+Back together.
+    if (mS.RomLoader ? (mS.In.KeyMenu || mS.In.PadChordMenu) : mS.In.Menu) {
       gW4RecoverArmed = FALSE;           // the menu doesn't run cart code
       DiskFlush (TRUE);
       Result = UiPauseMenu (mS.Frame, mS.CartPalette, Cart->Title, mS.HaveState, CanGoBack, mS.RomLoader);

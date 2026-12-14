@@ -86,6 +86,7 @@ typedef struct {
     int      fd;
     char     node[32];
     uint32_t keys;                              // bit i: one of the 8 buttons below
+    unsigned system;                            // Start 1, Select 2, Guide 4
     int      x, y, hatX, hatY;                  // stick -1/0/1, hat -1/0/1
     int32_t  xLo, xHi, yLo, yHi;                // stick thresholds
 } Pad;
@@ -192,6 +193,8 @@ static void closePad (int slot) {
     pads[slot].fd = -1;
     pads[slot].node[0] = 0;
     w4n_playerSetPad(slot, 0);
+    w4n_playerSetPadSystem(slot, false, false, false);
+    pads[slot].system = 0;
 }
 
 void lx_padsService (void) {
@@ -225,8 +228,11 @@ void lx_padsService (void) {
                     if (bit >= 0) {
                         if (e->value) p->keys |= 1u << bit;
                         else p->keys &= ~(1u << bit);
-                    } else if ((e->code == BTN_START || e->code == BTN_SELECT || e->code == BTN_MODE) && e->value == 1) {
-                        w4n_playerPadMenu();            // the pause menu
+                    } else if (e->code == BTN_START || e->code == BTN_SELECT || e->code == BTN_MODE) {
+                        unsigned m = e->code == BTN_START ? 1u : e->code == BTN_SELECT ? 2u : 4u;
+                        if (e->value) p->system |= m;
+                        else p->system &= ~m;
+                        w4n_playerSetPadSystem(slot, p->system & 1, p->system & 2, p->system & 4);
                     }
                 } else if (e->type == EV_ABS) {
                     int v = e->value;

@@ -52,6 +52,13 @@ static void click (int x, int y) {
     frames(1);
 }
 
+static void padStart (void) {
+    w4n_playerSetPadSystem(0, true, false, false);
+    frames(1);
+    w4n_playerSetPadSystem(0, false, false, false);
+    frames(1);
+}
+
 static void shot (const char* name) {
     uint32_t pixels[160 * 160];
     char path[4200];
@@ -151,11 +158,9 @@ int main (int argc, char** argv) {
     press(W4N_KEY_DOWN);                       // Save state
     press(W4N_KEY_RETURN);
     frames(30);
-    w4n_playerPadMenu();                       // the pad's Start: pause menu again
-    frames(1);
+    padStart();                                // the pad's Start: pause menu again
     shot("pause-menu-after-save");             // now with Load state
-    w4n_playerPadMenu();                       // and back to the game
-    frames(1);
+    padStart();                                // and back to the game
 
     press(W4N_KEY_ESCAPE);
     for (int i = 0; i < 4; i++) press(W4N_KEY_DOWN);   // Resume Save Load Reset [Open]
@@ -190,6 +195,26 @@ int main (int argc, char** argv) {
     press(W4N_KEY_RETURN);
     expect(!strcmp(title, "rom-loader.wasm"), "rom-loader plays");
     frames(5);
+
+    // A cart that loads a file gets the pad's Start / Select as gamepad 2's Z / X;
+    // Start+Select together open the menu. rom-loader shows gamepad 2 in the
+    // framebuffer's first row (pixels 80-83); row 80 is where a menu would be.
+    static uint32_t before[160 * 160], held[160 * 160], chord[160 * 160];
+    w4n_playerPicture(before);
+    w4n_playerSetPadSystem(0, true, false, false);
+    frames(2);
+    w4n_playerPicture(held);
+    expect(memcmp(before + 80, held + 80, 4 * 4) != 0, "Start reaches the cart (gamepad 2 Z)");
+    expect(memcmp(before + 80 * 160, held + 80 * 160, 160 * 4) == 0, "Start alone opens no menu");
+    w4n_playerSetPadSystem(0, true, true, false);
+    frames(2);
+    w4n_playerPicture(chord);
+    expect(memcmp(before + 80 * 160, chord + 80 * 160, 160 * 4) != 0, "Start+Select open the menu");
+    w4n_playerSetPadSystem(0, false, false, false);
+    frames(2);
+    press(W4N_KEY_ESCAPE);                     // resume
+    frames(2);
+
     press(W4N_KEY_ESCAPE);
     shot("pause-menu-load-rom");               // Resume Save Reset [Load ROM...] Open...
     for (int i = 0; i < 3; i++) press(W4N_KEY_DOWN);

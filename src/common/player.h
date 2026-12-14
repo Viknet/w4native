@@ -58,7 +58,11 @@ void w4n_playerOpen (const char* path);         // switch to this cart (e.g. fro
 
 void w4n_playerKey (w4n_Key key, bool down);    // physical keys, without repeats
 void w4n_playerSetPad (int index, uint8_t buttons);   // W4_BUTTON_* of gamepad index 0-3
-void w4n_playerPadMenu (void);                  // a pad's Start / Select / Guide was pressed
+// A pad's Start, Select (Back) and Guide (Home) buttons, held or not. They open
+// the pause menu; while a cart that loads a file plays (e.g. a Game Boy
+// emulator), Select and Start are gamepad 2's X and Z instead (metaboy's Game
+// Boy Select and Start), and Guide or Start+Select together open the menu.
+void w4n_playerSetPadSystem (int index, bool start, bool select, bool guide);
 // Pointer in output pixels of the picture last rendered (w4n_playerRender).
 void w4n_playerSetPointer (int x, int y, uint8_t buttons);
 void w4n_playerReleaseAll (void);               // focus lost: nothing stays held

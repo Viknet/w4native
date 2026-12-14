@@ -5,7 +5,9 @@
     firmware driver claims, read raw with UsbAsyncInterruptTransfer: real
     press and release. Players 1-4 in discovery order. D-pad or left stick
     = directions, A/X = button X, B/Y = button Z (as on the desktop);
-    Start, Back or Guide = menu; LB / RB = load / save state. In menus
+    Start, Back or Guide = menu (for a cart that loads a file, Back / Start
+    are gamepad 2's X / Z and the menu is Guide or Start+Back together:
+    Play.c); LB / RB = load / save state. In menus
     the pad also gives arrows (repeating), Enter (A/X) and Esc (B/Y).
   - Keyboards: every physical SimpleTextInputEx device. UEFI reports key
     presses and typematic repeats but no releases, so a release is
@@ -490,6 +492,19 @@ PollPad (
     St->Menu = TRUE;
   }
 
+  // For carts that load a file (Play.c): Start/Back held, and the menu chord.
+  if (B & XB_START) {
+    St->PadSystem |= 1;
+  }
+
+  if (B & XB_BACK) {
+    St->PadSystem |= 2;
+  }
+
+  if ((Pressed & XB_GUIDE) || (((B & (XB_START | XB_BACK)) == (XB_START | XB_BACK)) && (Pressed & (XB_START | XB_BACK)))) {
+    St->PadChordMenu = TRUE;
+  }
+
   if (Pressed & XB_LB) {
     St->LoadState = TRUE;
   }
@@ -706,7 +721,8 @@ InputPoll (
   St->MouseSeen    = mMouseSeen;
   for (I = 0; I < St->KeyCount; I++) {
     if (St->Keys[I] == INPUT_KEY (SCAN_ESC, 0)) {   // keyboard Esc (pad B/Y only means Esc inside menus)
-      St->Menu = TRUE;
+      St->Menu    = TRUE;
+      St->KeyMenu = TRUE;
     }
   }
 }

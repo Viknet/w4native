@@ -32,7 +32,7 @@ Without a cart, w4native opens its **cart browser**: folders and `.wasm` files, 
 | Player 2 | E S D F; LShift / Tab = **X**; A / Q = **Z** |
 | Gamepads | D-pad or left stick; South / West = **X**, East / North = **Z** |
 | Mouse | used by carts that read it; in the menus a click chooses a line |
-| Esc, gamepad Start / Select | pause menu |
+| Esc, gamepad Start / Select | pause menu (for a cart that loads a file, like wasm4-metaboy, Select / Start are gamepad 2's **X** / **Z** – its Game Boy Select / Start – and the menu is Guide or Start+Select together) |
 | Menus | arrows or D-pad; Enter / Space / X choose; Backspace / Z go back (a folder up); Esc close; Page Up / Down, Home / End |
 | F11, Alt+Enter | toggle fullscreen |
 | 2 / 4 | save / load state |

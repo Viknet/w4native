@@ -82,7 +82,7 @@ names another FAT volume.
 
 | | |
 |---|---|
-| Gamepad (Xbox 360 / XInput, USB) | D-pad or left stick = arrows (in games and menus); A / X = **X** (Enter in menus), B / Y = **Z** (Esc in menus); Start, Back or Guide = menu; LB / RB = load / save state. Players 1–4 in the order found. |
+| Gamepad (Xbox 360 / XInput, USB) | D-pad or left stick = arrows (in games and menus); A / X = **X** (Enter in menus), B / Y = **Z** (Esc in menus); Start, Back or Guide = menu; LB / RB = load / save state. Players 1–4 in the order found. For a cart that loads a file (e.g. wasm4-metaboy), Back and Start are gamepad 2's **X** and **Z** (its Game Boy Select and Start) and the menu is Guide or Start+Back together. |
 | Keyboard, player 1 | arrows; X / V / K / Space = **X**; Z / C / Y / W / J = **Z** |
 | Keyboard, player 2 | E S D F; Tab = **X**; A / Q = **Z** |
 | Esc | pause menu: resume, save / load state, reset, palette, cart list, exit, power off |

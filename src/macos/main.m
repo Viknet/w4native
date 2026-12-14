@@ -227,14 +227,12 @@ static w4n_Key keyFromCode (unsigned short code) {
 // ---------------------------------------------------------------------------
 
 static void pollPads (void) {
-    static bool menuWas[4];
     NSArray<GCController*>* list = GCController.controllers;
     for (int i = 0; i < 4; i++) {
         uint8_t b = 0;
         GCExtendedGamepad* g = i < (int)list.count ? list[(NSUInteger)i].extendedGamepad : nil;
-        bool menu = g && (g.buttonMenu.pressed || g.buttonOptions.pressed || g.buttonHome.pressed);
-        if (menu && !menuWas[i]) w4n_playerPadMenu();     // Start / Select / Home: the pause menu
-        menuWas[i] = menu;
+        // Start (Menu), Select (Options), Guide (Home): see w4n_playerSetPadSystem
+        w4n_playerSetPadSystem(i, g && g.buttonMenu.pressed, g && g.buttonOptions.pressed, g && g.buttonHome.pressed);
         if (g) {
             if (g.buttonA.pressed || g.buttonX.pressed) b |= W4_BUTTON_X;
             if (g.buttonB.pressed || g.buttonY.pressed) b |= W4_BUTTON_Z;

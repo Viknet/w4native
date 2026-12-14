@@ -323,6 +323,9 @@ typedef struct {
   UINT8      MouseButtons;
   BOOLEAN    MouseSeen;                 // a pointer device has reported
   BOOLEAN    Menu;                      // Esc, or Start/Back/Guide on a pad
+  BOOLEAN    KeyMenu;                   // Esc on a keyboard
+  BOOLEAN    PadChordMenu;              // Guide, or Start+Back together, on a pad
+  UINT8      PadSystem;                 // held on any pad: Start 1, Back 2 (Play.c: for carts that load a file)
   BOOLEAN    Quit;                      // Ctrl+C
   BOOLEAN    SaveState;                 // right bumper on a pad
   BOOLEAN    LoadState;                 // left bumper on a pad
