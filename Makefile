@@ -60,13 +60,14 @@ BASE_CFLAGS := $(TARGET_FLAGS) -std=gnu11 $(OPT) $(FP_FLAGS) -fno-stack-protecto
                -fno-pie -fno-plt -ffunction-sections -fdata-sections -nostdinc \
                -Isrc/libc/include -Isrc/libc/linux/include
 LDFLAGS     := $(TARGET_FLAGS) $(LD_FLAGS_TARGET) -static -nostdlib -Wl,--gc-sections -Wl,--build-id=none -s
-PLAYER_SRC  := $(PLAYER_COMMON_SRC) src/linux/main.c src/linux/wayland.c src/linux/x11.c \
+PLAYER_SRC  := $(PLAYER_COMMON_SRC) src/linux/main.c src/linux/files.c src/linux/wayland.c src/linux/x11.c \
                src/linux/pulse.c src/linux/alsa.c src/linux/evdev.c
 PLAYER_OBJC :=
 PLAYER_LIBS :=
 LIBC_SRC    := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
                $(wildcard src/libc/musl/*.c) \
-               src/libc/linux/start.c src/libc/linux/stdio.c src/libc/linux/sys.c src/libc/linux/alloc.c
+               src/libc/linux/start.c src/libc/linux/stdio.c src/libc/linux/sys.c src/libc/linux/alloc.c \
+               src/libc/linux/setjmp.c
 # The compiler's own helper library (libgcc / compiler-rt builtins), when installed.
 LIBGCC      := $(wildcard $(shell $(CC) $(TARGET_FLAGS) -print-libgcc-file-name))
 endif
@@ -166,8 +167,23 @@ install: $(BUILD)/w4native
 	install -m644 LICENSE THIRD_PARTY_NOTICES.md README.md $(DESTDIR)$(PREFIX)/share/doc/w4native/
 endif
 
-test: $(BUILD)/w4native-headless
+# The menus and cart browser, driven without a window (Linux; tests/menu)
+ifneq ($(UNAME),Darwin)
+MENU_TEST     := $(BUILD)/menu-test
+MENU_TEST_OBJ := $(BUILD)/obj/tests/menu/menu-test.o
+$(MENU_TEST_OBJ): $(BUILD)/obj/%.o: %.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(COMMON_CFLAGS) -Isrc/linux -MMD -c $< -o $@
+$(MENU_TEST): $(MENU_TEST_OBJ) $(call obj,$(PLAYER_COMMON_SRC) src/linux/files.c) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
+endif
+
+test: $(BUILD)/w4native-headless $(MENU_TEST)
 	tests/run.sh $<
+ifneq ($(MENU_TEST),)
+	rm -rf $(BUILD)/menu-test-out && $(MENU_TEST) . $(BUILD)/menu-test-out
+endif
+
 
 # WebAssembly spec tests of wasm3 (development only: downloads the suite)
 SPEC_OBJ := $(BUILD)/obj/tests/spec/runner.o

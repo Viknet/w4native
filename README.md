@@ -19,16 +19,20 @@ on bare PC firmware (UEFI).
 w4native cart.wasm [--scale N] [--fullscreen] [--mute]
                    [--palettes DIR] [--palette NAME]
 w4native -          # read the cart from stdin
-w4native            # run the cart bundled into the executable
+w4native            # the cart bundled into the executable, else the cart browser
 ```
+
+Without a cart, w4native opens its **cart browser**: folders and `.wasm` files, starting in the folder of the last cart played. Esc (or a gamepad's Start) during a game opens the **pause menu**: resume, save or load state, reset, open another cart, display palette, fullscreen, quit. On macOS, File ▸ Open (Cmd+O) also picks a cart.
 
 | Keys | |
 |---|---|
 | Player 1 | arrows; X / V / K / Space = **X**; Z / C / Y / W / J = **Z** |
 | Player 2 | E S D F; LShift / Tab = **X**; A / Q = **Z** |
 | Gamepads | D-pad or left stick; South / West = **X**, East / North = **Z** |
-| Mouse | used by carts that read it |
-| F11, Alt+Enter | toggle fullscreen (Esc leaves it) |
+| Mouse | used by carts that read it; in the menus a click chooses a line |
+| Esc, gamepad Start / Select | pause menu |
+| Menus | arrows or D-pad; Enter / Space / X choose; Backspace / Z go back (a folder up); Esc close; Page Up / Down, Home / End |
+| F11, Alt+Enter | toggle fullscreen |
 | 2 / 4 | save / load state |
 | R | reboot the cart |
 | F9 | screenshot (`w4-<time>.png` in the current directory) |
@@ -36,7 +40,8 @@ w4native            # run the cart bundled into the executable
 | \ | reverse the palette's colour order |
 | 0 | back to the cart's own palette |
 
-- **Saves:** a cart's 1 KiB disk is saved as `<cart>.disk` next to the cart. For bundled carts it goes in the per-user data directory instead (`~/.local/share/w4native` on Linux).
+- **Saves:** a cart's 1 KiB disk is saved as `<cart>.disk` next to the cart. For bundled carts it goes in the per-user data directory instead (`~/.local/share/w4native` on Linux, `~/Library/Application Support/w4native` on macOS), which also remembers the browser's last folder.
+- **Errors:** a cart that can't be loaded or stops with an error shows the reason, then the browser; the player keeps running.
 - **Palettes:**
   - They're read from `--palettes DIR`, the `W4N_PALETTES` environment variable, or the `palettes/` folder installed with w4native.
   - A palette file holds exactly four `RRGGBB` lines; line 1 becomes WASM-4 colour 1.

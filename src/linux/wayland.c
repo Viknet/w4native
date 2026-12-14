@@ -443,6 +443,10 @@ static void wlClose (void) {
     sock = -1;
 }
 
+static void wlSetTitle (const char* title) {
+    if (toplevel) request(toplevel, 2, "s", title);         // set_title
+}
+
 const lx_Display lx_wayland = {
-    "wayland", wlOpen, wlFd, dispatch, flush, wlPresent, wlSetFullscreen, wlIsFullscreen, wlClose,
+    "wayland", wlOpen, wlFd, dispatch, flush, wlPresent, wlSetFullscreen, wlIsFullscreen, wlSetTitle, wlClose,
 };

@@ -14,7 +14,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../common/bundle.h"
 #include "../common/player.h"
 #include "runtime.h"
 
@@ -28,15 +27,27 @@ static AudioQueueRef audioQueue;
 // Host functions for the player
 // ---------------------------------------------------------------------------
 
-static int listDir (const char* dir, void (*fn) (const char*, void*), void* user) {
+static int listDir (const char* dir, void (*fn) (const char*, bool, void*), void* user) {
     DIR* d = opendir(dir);
     if (!d) return -1;
     struct dirent* e;
     while ((e = readdir(d))) {
-        if (e->d_type == DT_REG || e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) fn(e->d_name, user);
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        bool isDir = e->d_type == DT_DIR;
+        if (e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) {    // follow the link
+            char path[4096];
+            struct stat st;
+            snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+            isDir = stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+        }
+        if (isDir || e->d_type == DT_REG || e->d_type == DT_LNK || e->d_type == DT_UNKNOWN) fn(e->d_name, isDir, user);
     }
     closedir(d);
     return 0;
+}
+
+static bool currentDir (char* out, size_t size) {
+    return getcwd(out, size) != NULL;
 }
 
 static void makeDirs (const char* path) {
@@ -62,6 +73,14 @@ static bool isFullscreen (void) {
 
 static void setFullscreen (bool on) {
     if (on != isFullscreen()) [window toggleFullScreen:nil];
+}
+
+static void setTitle (const char* title) {
+    window.title = [NSString stringWithUTF8String:title];   // nil before the window opens: nothing
+}
+
+static void quit (void) {
+    [NSApp terminate:nil];
 }
 
 // ---------------------------------------------------------------------------
@@ -94,10 +113,15 @@ static w4n_Key keyFromCode (unsigned short code) {
         case 0x2A: return W4N_KEY_BACKSLASH;
         case 0x30: return W4N_KEY_TAB;
         case 0x31: return W4N_KEY_SPACE;
+        case 0x33: return W4N_KEY_BACKSPACE;          // kVK_Delete
         case 0x35: return W4N_KEY_ESCAPE;
         case 0x4C: return W4N_KEY_RETURN;            // keypad Enter
         case 0x65: return W4N_KEY_F9;
         case 0x67: return W4N_KEY_F11;
+        case 0x73: return W4N_KEY_HOME;
+        case 0x74: return W4N_KEY_PAGEUP;
+        case 0x77: return W4N_KEY_END;
+        case 0x79: return W4N_KEY_PAGEDOWN;
         case 0x7B: return W4N_KEY_LEFT;
         case 0x7C: return W4N_KEY_RIGHT;
         case 0x7D: return W4N_KEY_DOWN;
@@ -203,10 +227,14 @@ static w4n_Key keyFromCode (unsigned short code) {
 // ---------------------------------------------------------------------------
 
 static void pollPads (void) {
+    static bool menuWas[4];
     NSArray<GCController*>* list = GCController.controllers;
     for (int i = 0; i < 4; i++) {
         uint8_t b = 0;
         GCExtendedGamepad* g = i < (int)list.count ? list[(NSUInteger)i].extendedGamepad : nil;
+        bool menu = g && (g.buttonMenu.pressed || g.buttonOptions.pressed || g.buttonHome.pressed);
+        if (menu && !menuWas[i]) w4n_playerPadMenu();     // Start / Select / Home: the pause menu
+        menuWas[i] = menu;
         if (g) {
             if (g.buttonA.pressed || g.buttonX.pressed) b |= W4_BUTTON_X;
             if (g.buttonB.pressed || g.buttonY.pressed) b |= W4_BUTTON_Z;
@@ -314,6 +342,15 @@ static uint64_t nowNs (void) {
     [view releaseButtons];
 }
 
+// File > Open... (Cmd+O): a cart from the system's open dialog.
+- (void)openCart:(id)sender {
+    NSOpenPanel* panel = [NSOpenPanel openPanel];
+    panel.message = @"Choose a WASM-4 cart";
+    panel.allowedFileTypes = @[ @"wasm" ];
+    if ([panel runModal] == NSModalResponseOK) w4n_playerOpen(panel.URL.fileSystemRepresentation);
+    next = nowNs();                      // don't catch up the time the dialog was open
+}
+
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return YES; }
 
 - (void)applicationWillTerminate:(NSNotification*)n {
@@ -332,6 +369,11 @@ static void buildMenu (void) {
     [appMenu addItem:[NSMenuItem separatorItem]];
     [appMenu addItemWithTitle:@"Quit w4native" action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
+    NSMenuItem* fileItem = [NSMenuItem new];
+    [bar addItem:fileItem];
+    NSMenu* fileMenu = [[NSMenu alloc] initWithTitle:@"File"];
+    [fileMenu addItemWithTitle:@"Open..." action:@selector(openCart:) keyEquivalent:@"o"];
+    fileItem.submenu = fileMenu;
     NSMenuItem* viewItem = [NSMenuItem new];
     [bar addItem:viewItem];
     NSMenu* viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
@@ -339,26 +381,6 @@ static void buildMenu (void) {
     fs.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
     viewItem.submenu = viewMenu;
     NSApp.mainMenu = bar;
-}
-
-// A cart appended by `w4 bundle`?
-static bool hasBundledCart (const char* self) {
-    FILE* f = fopen(self, "rb");
-    if (!f) return false;
-    uint8_t footer[W4N_BUNDLE_FOOTER_SIZE];
-    bool ok = false;
-    if (fseek(f, 0, SEEK_END) == 0) {
-        long size = ftell(f);
-        if (size >= (long)sizeof(footer) && fseek(f, size - (long)sizeof(footer), SEEK_SET) == 0 &&
-            fread(footer, 1, sizeof(footer), f) == sizeof(footer)) {
-            uint64_t off;
-            uint32_t len;
-            char title[W4N_BUNDLE_TITLE_MAX];
-            ok = w4n_bundleParse(footer, (uint64_t)size, &off, &len, title) == 0;
-        }
-    }
-    fclose(f);
-    return ok;
 }
 
 int main (int argc, char** argv) {
@@ -384,38 +406,24 @@ int main (int argc, char** argv) {
             chdir(desktop);
         }
 
-        // Drop Finder's -psn_ argument; without a cart (and none bundled) ask for one.
-        char** args = calloc((size_t)argc + 2, sizeof(char*));
+        // Drop Finder's -psn_ argument. Without a cart (and none bundled) the
+        // cart browser opens.
+        char** args = calloc((size_t)argc + 1, sizeof(char*));
         int n = 0;
-        bool haveCart = false;
         for (int i = 0; i < argc; i++) {
             if (i > 0 && !strncmp(argv[i], "-psn_", 5)) continue;
             args[n++] = argv[i];
-        }
-        for (int i = 1; i < n; i++) {
-            if (args[i][0] != '-' || !strcmp(args[i], "-")) haveCart = true;
-            if (!strcmp(args[i], "--scale") || !strcmp(args[i], "--vsync") || !strcmp(args[i], "--palettes") ||
-                !strcmp(args[i], "--palette")) i++;
-            else if (!strcmp(args[i], "-h") || !strcmp(args[i], "--help") || !strcmp(args[i], "--version")) haveCart = true;
         }
 
         [NSApplication sharedApplication];
         NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
         buildMenu();
 
-        if (!haveCart && !hasBundledCart(self)) {
-            NSOpenPanel* panel = [NSOpenPanel openPanel];
-            panel.message = @"Choose a WASM-4 cart";
-            panel.allowedFileTypes = @[ @"wasm" ];
-            [NSApp activateIgnoringOtherApps:YES];
-            if ([panel runModal] != NSModalResponseOK) return 0;
-            args[n++] = strdup(panel.URL.fileSystemRepresentation);
-        }
-
         w4n_Host host = {
             .selfPath = self, .dataDir = home ? dataDir : NULL, .paletteDirs = paletteDirs,
             .listDir = listDir, .makeDirs = makeDirs, .unixTime = unixTime,
             .setFullscreen = setFullscreen, .isFullscreen = isFullscreen,
+            .currentDir = currentDir, .setTitle = setTitle, .quit = quit,
         };
         w4n_PlayerOptions opt;
         int rc = w4n_playerStart(n, args, &host, &opt);

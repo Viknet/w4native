@@ -160,6 +160,12 @@ static void check (M3Result result) {
         M3ErrorInfo info;
         m3_GetErrorInfo(runtime, &info);
         fprintf(stderr, "WASM error: %s (%s)\n", result, info.message);
+        if (w4_fatalHandler) {                          // w4native, see runtime.h
+            static char message[256];
+            snprintf(message, sizeof(message), "%s%s%s", result,
+                     info.message && *info.message ? ": " : "", info.message ? info.message : "");
+            w4_fatalHandler(message);
+        }
         exit(1);
     }
 }

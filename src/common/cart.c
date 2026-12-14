@@ -70,6 +70,14 @@ static int loadBundled (w4n_Cart* cart, const char* self) {
     return cart->length == length ? 0 : -1;
 }
 
+int w4n_cartHasBundle (const char* self) {
+    w4n_Cart probe;
+    memset(&probe, 0, sizeof(probe));
+    int ok = loadBundled(&probe, self) == 0;
+    w4n_cartFree(&probe);
+    return ok;
+}
+
 int w4n_cartLoad (w4n_Cart* cart, const char* path, const char* self) {
     memset(cart, 0, sizeof(*cart));
     strcpy(cart->title, "WASM-4");

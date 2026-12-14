@@ -13,7 +13,7 @@ enum {
     SYS_clock_gettime = 228, SYS_clock_nanosleep = 230, SYS_exit_group = 231,
     SYS_inotify_add_watch = 254, SYS_openat = 257, SYS_mkdirat = 258, SYS_unlinkat = 263,
     SYS_renameat = 264, SYS_readlinkat = 267, SYS_ppoll = 271, SYS_inotify_init1 = 294,
-    SYS_memfd_create = 319,
+    SYS_memfd_create = 319, SYS_getcwd = 79,
 };
 
 static inline long __w4sys (long n, long a, long b, long c, long d, long e, long f) {
@@ -33,7 +33,7 @@ enum {
     SYS_ppoll = 73, SYS_readlinkat = 78, SYS_exit_group = 94, SYS_clock_gettime = 113,
     SYS_clock_nanosleep = 115, SYS_getpid = 172, SYS_getuid = 174, SYS_socket = 198,
     SYS_connect = 203, SYS_sendmsg = 211, SYS_recvmsg = 212, SYS_munmap = 215, SYS_mmap = 222,
-    SYS_memfd_create = 279,
+    SYS_memfd_create = 279, SYS_getcwd = 17,
 };
 
 static inline long __w4sys (long n, long a, long b, long c, long d, long e, long f) {

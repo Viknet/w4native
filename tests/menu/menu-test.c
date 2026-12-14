@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: ISC
+// Drives the desktop player's menus and cart browser without a window
+// (Linux): keys, a pad's menu button and mouse clicks go in through the
+// player API, the window title and quitting are checked, and every screen is
+// saved as a PNG in the output folder.
+//
+//   menu-test REPO OUT
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "linux.h"
+#include "player.h"
+#include "png.h"
+
+static char outDir[2048], fixture[3072], title[256] = "";
+static bool quitRequested, fullscreen;
+static int failures, shots;
+
+static void setTitle (const char* t) { snprintf(title, sizeof(title), "%s", t); }
+static void quit (void) { quitRequested = true; }
+static void setFullscreen (bool on) { fullscreen = on; }
+static bool isFullscreen (void) { return fullscreen; }
+static bool currentDir (char* out, size_t size) { snprintf(out, size, "%s", fixture); return true; }
+
+static void expect (bool ok, const char* what) {
+    printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) failures++;
+}
+
+static void frames (int n) {
+    static uint32_t view[160 * 160];
+    for (int i = 0; i < n; i++) {
+        w4n_playerFrame();
+        w4n_playerRender(view, 160, 160, 160, false);    // also sets the view for clicks
+    }
+}
+
+static void press (w4n_Key key) {
+    w4n_playerKey(key, true);
+    frames(1);
+    w4n_playerKey(key, false);
+    frames(1);
+}
+
+static void click (int x, int y) {
+    w4n_playerSetPointer(x, y, 0);
+    frames(1);
+    w4n_playerSetPointer(x, y, 1);   // W4_MOUSE_LEFT
+    frames(1);
+    w4n_playerSetPointer(x, y, 0);
+    frames(1);
+}
+
+static void shot (const char* name) {
+    uint32_t pixels[160 * 160];
+    char path[4200];
+    w4n_playerPicture(pixels);
+    snprintf(path, sizeof(path), "%s/%02d-%s.png", outDir, ++shots, name);
+    w4n_pngWrite(path, pixels, 160, 160);
+}
+
+static void copyFile (const char* from, const char* to) {
+    FILE* in = fopen(from, "rb");
+    FILE* out = fopen(to, "wb");
+    char buf[65536];
+    size_t n = in ? fread(buf, 1, sizeof(buf), in) : 0;
+    if (out) {
+        fwrite(buf, 1, n, out);
+        fclose(out);
+    }
+    if (in) fclose(in);
+}
+
+static void writeFile (const char* path, const char* text) {
+    FILE* f = fopen(path, "wb");
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+int main (int argc, char** argv) {
+    if (argc < 3) {
+        fprintf(stderr, "usage: %s REPO OUT\n", argv[0]);
+        return 2;
+    }
+    char path[4200], from[4200];
+    snprintf(outDir, sizeof(outDir), "%s", argv[2]);
+    snprintf(fixture, sizeof(fixture), "%s/files", outDir);
+
+    // files/            carts/ notes.txt .hidden/
+    // files/carts/      sub/ broken.wasm watris.wasm
+    // files/carts/sub/  typed-select.wasm
+    snprintf(path, sizeof(path), "%s/carts/sub", fixture);
+    lx_makeDirs(path);
+    snprintf(path, sizeof(path), "%s/.hidden", fixture);
+    lx_makeDirs(path);
+    snprintf(path, sizeof(path), "%s/notes.txt", fixture);
+    writeFile(path, "not a cart\n");
+    snprintf(path, sizeof(path), "%s/carts/broken.wasm", fixture);
+    writeFile(path, "\0asm this is not a module");
+    snprintf(from, sizeof(from), "%s/tests/carts/watris.wasm", argv[1]);
+    snprintf(path, sizeof(path), "%s/carts/watris.wasm", fixture);
+    copyFile(from, path);
+    snprintf(from, sizeof(from), "%s/tests/carts/typed-select.wasm", argv[1]);
+    snprintf(path, sizeof(path), "%s/carts/sub/typed-select.wasm", fixture);
+    copyFile(from, path);
+    char data[3072];
+    snprintf(data, sizeof(data), "%s/data", outDir);
+
+    w4n_Host host = {
+        .selfPath = argv[0], .dataDir = data, .paletteDirs = NULL,
+        .listDir = lx_listDir, .makeDirs = lx_makeDirs, .unixTime = lx_unixTime,
+        .setFullscreen = setFullscreen, .isFullscreen = isFullscreen,
+        .currentDir = currentDir, .setTitle = setTitle, .quit = quit,
+    };
+    w4n_PlayerOptions opt;
+    char* args[] = { argv[0], NULL };
+    expect(w4n_playerStart(1, args, &host, &opt) == 0, "starts without a cart");
+    expect(!strcmp(opt.title, "w4native"), "window title w4native");
+    frames(2);
+    shot("browser-start");                     // rows: ../ carts/ [Quit]
+
+    click(20, 15 + 1 * 9 + 2);                 // the carts/ row
+    frames(1);
+    shot("browser-carts");                     // rows: ../ sub/ broken watris [Quit]
+    press(W4N_KEY_END);
+    press(W4N_KEY_UP);                         // [Quit] is last while no cart runs
+    press(W4N_KEY_RETURN);
+    expect(!strcmp(title, "watris.wasm"), "Enter on watris plays it");
+    frames(120);
+    shot("watris-playing");
+
+    press(W4N_KEY_ESCAPE);
+    shot("pause-menu");
+    press(W4N_KEY_DOWN);                       // Save state
+    press(W4N_KEY_RETURN);
+    frames(30);
+    w4n_playerPadMenu();                       // the pad's Start: pause menu again
+    frames(1);
+    shot("pause-menu-after-save");             // now with Load state
+    w4n_playerPadMenu();                       // and back to the game
+    frames(1);
+
+    press(W4N_KEY_ESCAPE);
+    for (int i = 0; i < 4; i++) press(W4N_KEY_DOWN);   // Resume Save Load Reset [Open]
+    press(W4N_KEY_RETURN);
+    shot("browser-from-pause");                // in carts/, watris selected
+    press(W4N_KEY_HOME);
+    press(W4N_KEY_DOWN);                       // sub/
+    press(W4N_KEY_RIGHT);                      // into sub/
+    shot("browser-sub");
+    press(W4N_KEY_DOWN);
+    press(W4N_KEY_X);
+    expect(!strcmp(title, "typed-select.wasm"), "X in sub/ plays typed-select");
+    frames(10);
+
+    press(W4N_KEY_ESCAPE);
+    for (int i = 0; i < 3; i++) press(W4N_KEY_DOWN);   // Resume Save Reset [Open]
+    press(W4N_KEY_RETURN);
+    press(W4N_KEY_BACKSPACE);                  // up to carts/, sub/ selected
+    shot("browser-up");
+    press(W4N_KEY_DOWN);                       // broken
+    press(W4N_KEY_RETURN);
+    shot("cart-stopped");
+    expect(!strcmp(title, "w4native"), "a broken cart stops with a message");
+    frames(40);
+    press(W4N_KEY_SPACE);
+    shot("browser-after-stop");                // no cart: [Quit] is back
+    press(W4N_KEY_ESCAPE);                     // nothing to go back to
+    expect(!quitRequested, "Esc in the browser without a cart does nothing");
+    press(W4N_KEY_END);
+    press(W4N_KEY_RETURN);
+    expect(quitRequested, "[Quit] quits");
+
+    // The browser remembers the folder of the last cart played.
+    snprintf(path, sizeof(path), "%s/last-folder", data);
+    FILE* f = fopen(path, "rb");
+    char last[4200] = "";
+    if (f) {
+        size_t n = fread(last, 1, sizeof(last) - 1, f);
+        last[n] = 0;
+        fclose(f);
+    }
+    snprintf(path, sizeof(path), "%s/carts/sub", fixture);
+    expect(!strcmp(last, path), "last-folder is carts/sub");
+
+    w4n_playerStop();
+    printf("%d failure(s); pictures in %s\n", failures, outDir);
+    return failures ? 1 : 0;
+}

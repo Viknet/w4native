@@ -22,6 +22,11 @@ typedef struct {
 
 void w4_runtimeInit (uint8_t* memory, w4_Disk* disk);
 
+// w4native: called with the reason when the cart can't go on (a wasm error or
+// trap, a bad host call). A host that recovers (the desktop player's menus)
+// sets it and does not return from it (longjmp); unset, the process exits.
+extern void (*w4_fatalHandler) (const char* message);
+
 void w4_runtimeSetGamepad (int idx, uint8_t gamepad);
 void w4_runtimeSetMouse (int16_t x, int16_t y, uint8_t buttons);
 

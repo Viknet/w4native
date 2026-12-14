@@ -14,6 +14,11 @@ w4n_Key lx_keyFromEvdev (uint32_t code) {
         case 3:   return W4N_KEY_2;
         case 5:   return W4N_KEY_4;
         case 11:  return W4N_KEY_0;
+        case 14:  return W4N_KEY_BACKSPACE;
+        case 102: return W4N_KEY_HOME;
+        case 104: return W4N_KEY_PAGEUP;
+        case 107: return W4N_KEY_END;
+        case 109: return W4N_KEY_PAGEDOWN;
         case 15:  return W4N_KEY_TAB;
         case 16:  return W4N_KEY_Q;
         case 17:  return W4N_KEY_W;
@@ -58,6 +63,9 @@ w4n_Key lx_keyFromEvdev (uint32_t code) {
 #define BTN_EAST   0x131
 #define BTN_NORTH  0x133
 #define BTN_WEST   0x134
+#define BTN_SELECT 0x13a
+#define BTN_START  0x13b
+#define BTN_MODE   0x13c
 #define BTN_DPAD_UP    0x220
 #define BTN_DPAD_DOWN  0x221
 #define BTN_DPAD_LEFT  0x222
@@ -217,6 +225,8 @@ void lx_padsService (void) {
                     if (bit >= 0) {
                         if (e->value) p->keys |= 1u << bit;
                         else p->keys &= ~(1u << bit);
+                    } else if ((e->code == BTN_START || e->code == BTN_SELECT || e->code == BTN_MODE) && e->value == 1) {
+                        w4n_playerPadMenu();            // the pause menu
                     }
                 } else if (e->type == EV_ABS) {
                     int v = e->value;

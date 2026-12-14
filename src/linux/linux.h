@@ -46,6 +46,12 @@ int  lx_writeAll (int fd, const void* data, size_t len);
 // Read a whole small file; returns length or -1.
 long lx_readFile (const char* path, void* buf, size_t size);
 
+// --- files (files.c): the player's w4n_Host functions -------------------------
+int  lx_listDir (const char* dir, void (*fn) (const char* name, bool isDir, void* user), void* user);
+bool lx_currentDir (char* out, size_t size);
+void lx_makeDirs (const char* path);
+long long lx_unixTime (void);
+
 // --- display (wayland.c, x11.c) ----------------------------------------------
 typedef struct {
     const char* name;
@@ -56,6 +62,7 @@ typedef struct {
     void (*present) (void);              // draw a new picture if it changed and can be shown
     void (*setFullscreen) (bool on);
     bool (*isFullscreen) (void);
+    void (*setTitle) (const char* title);
     void (*close) (void);
 } lx_Display;
 

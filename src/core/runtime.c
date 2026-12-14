@@ -42,10 +42,13 @@ static Memory* memory;
 static w4_Disk* disk;
 static bool firstFrame;
 
+void (*w4_fatalHandler) (const char* message);       // w4native, see runtime.h
+
 static void panic(const char *msg)
 {
     /* REVISIT: it's cleaner to raise a wasm trap */
     fprintf(stderr, "fatal error in host function: %s\n", msg);
+    if (w4_fatalHandler) w4_fatalHandler(msg);         // w4native
     exit(1);
 }
 

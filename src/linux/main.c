@@ -108,49 +108,6 @@ long lx_readFile (const char* path, void* buf, size_t size) {
 // Host functions for the player
 // ---------------------------------------------------------------------------
 
-struct linux_dirent64 {
-    uint64_t ino;
-    int64_t  off;
-    uint16_t reclen;
-    uint8_t  type;
-    char     name[];
-};
-
-static int listDir (const char* dir, void (*fn) (const char*, void*), void* user) {
-    long fd = w4sys_open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (fd < 0) return -1;
-    char buf[8192];
-    long n;
-    while ((n = w4sys3(SYS_getdents64, fd, buf, sizeof(buf))) > 0) {
-        for (long off = 0; off < n;) {
-            struct linux_dirent64* d = (struct linux_dirent64*)(buf + off);
-            if (d->type == 8 || d->type == 10 || d->type == 0) fn(d->name, user);   // regular, link, unknown
-            off += d->reclen;
-        }
-    }
-    w4sys_close((int)fd);
-    return 0;
-}
-
-static void makeDirs (const char* path) {
-    char p[4096];
-    snprintf(p, sizeof(p), "%s", path);
-    for (char* s = p + 1; *s; s++) {
-        if (*s == '/') {
-            *s = 0;
-            w4sys3(SYS_mkdirat, AT_FDCWD, p, 0755);
-            *s = '/';
-        }
-    }
-    w4sys3(SYS_mkdirat, AT_FDCWD, p, 0755);
-}
-
-static long long unixTime (void) {
-    struct w4sys_timespec ts;
-    w4sys_clock_gettime(0, &ts);         // CLOCK_REALTIME
-    return ts.tv_sec;
-}
-
 static const lx_Display* display;
 
 static void setFullscreen (bool on) {
@@ -159,6 +116,14 @@ static void setFullscreen (bool on) {
 
 static bool isFullscreen (void) {
     return display->isFullscreen();
+}
+
+static void setTitle (const char* title) {
+    if (display) display->setTitle(title);          // also called before the window opens
+}
+
+static void quit (void) {
+    lx_quit = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -183,8 +148,9 @@ int main (int argc, char** argv) {
 
     w4n_Host host = {
         .selfPath = self, .dataDir = dataDir[0] ? dataDir : NULL, .paletteDirs = paletteDirs,
-        .listDir = listDir, .makeDirs = makeDirs, .unixTime = unixTime,
+        .listDir = lx_listDir, .makeDirs = lx_makeDirs, .unixTime = lx_unixTime,
         .setFullscreen = setFullscreen, .isFullscreen = isFullscreen,
+        .currentDir = lx_currentDir, .setTitle = setTitle, .quit = quit,
     };
     w4n_PlayerOptions opt;
     int rc = w4n_playerStart(argc, argv, &host, &opt);

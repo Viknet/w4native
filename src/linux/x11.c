@@ -504,6 +504,11 @@ static void xClose (void) {
     pixels = next = NULL;
 }
 
+static void xSetTitle (const char* title) {
+    changeProperty(39, 31, 8, title, (uint32_t)strlen(title));                  // WM_NAME, STRING
+    changeProperty(atomNetName, atomUtf8, 8, title, (uint32_t)strlen(title));   // _NET_WM_NAME, UTF8_STRING
+}
+
 const lx_Display lx_x11 = {
-    "x11", xOpen, xFd, xDispatch, xFlush, xPresent, xSetFullscreen, xIsFullscreen, xClose,
+    "x11", xOpen, xFd, xDispatch, xFlush, xPresent, xSetFullscreen, xIsFullscreen, xSetTitle, xClose,
 };

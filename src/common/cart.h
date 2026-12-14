@@ -22,6 +22,7 @@ typedef struct {
 // prints the reason to stderr otherwise.
 int w4n_cartLoad (w4n_Cart* cart, const char* path, const char* self);
 void w4n_cartFree (w4n_Cart* cart);
+int  w4n_cartHasBundle (const char* self);     // 1 if a cart is bundled into `self`
 
 void w4n_diskLoad (w4_Disk* disk, const char* diskPath);
 void w4n_diskSave (const w4_Disk* disk, const char* diskPath);
