@@ -9,7 +9,7 @@ software, which is what this file is for: **ship it with every binary.**
 
 | Component | Version | Licence | Where | In which binaries |
 |---|---|---|---|---|
-| [WASM-4](https://github.com/aduros/wasm4) runtime core | `a79314d` | ISC | `src/core` (vendored, two changes), test cart sources in `tests/carts/src` | all |
+| [WASM-4](https://github.com/aduros/wasm4) runtime core | `a79314d` | ISC | `src/core` (vendored, with changes), test cart sources in `tests/carts/src` | all |
 | [wasm3](https://github.com/wasm3/wasm3) interpreter | `d77cd81` (as pinned by WASM-4) | MIT | `src/wasm3` (vendored, extended to WebAssembly 2.0) | all |
 | [musl](https://musl.libc.org) math functions | 1.2.5 | MIT | `src/libc/musl` | Linux binaries, `W4.efi` |
 | Test carts | built from WASM-4 `examples/` | ISC | `tests/carts/*.wasm` | none (test data) |
@@ -26,12 +26,14 @@ PulseAudio, ALSA and evdev clients in `src/linux`, the UEFI definitions in
 ## 1. WASM-4 (ISC)
 
 Vendored in `src/core`: `runtimes/native/src/{runtime,apu,
-framebuffer,util}.c`, their headers and `src/backend/wasm_wasm3.c`. Two
-changes, marked `w4native`: `wasm_wasm3.c` stops a cart with the reason when
-its `start` or `update` can't be compiled, instead of ignoring the error; and
-fatal errors (`wasm_wasm3.c` `check`, `runtime.c` `panic`) go to an optional
+framebuffer,util}.c`, their headers and `src/backend/wasm_wasm3.c`. Changes,
+marked `w4native`: `wasm_wasm3.c` stops a cart with the reason when its
+`start` or `update` can't be compiled, instead of ignoring the error; fatal
+errors (`wasm_wasm3.c` `check`, `runtime.c` `panic`) go to an optional
 `w4_fatalHandler` before exiting, so the desktop player can show them and
-return to its cart browser.
+return to its cart browser; and a cart may have more than 64 KiB of memory
+(`w4_wasmInitPages`, `w4_runtimeSetMemorySize`: bounds checks and savestates
+cover all of it) and be handed a file (`w4_wasmLoadRom`).
 
 Parts of w4native were adapted from WASM-4's native backends: the cart
 footer format and loader (`src/common/bundle.c`, `src/common/cart.c`), the

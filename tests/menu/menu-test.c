@@ -89,9 +89,10 @@ int main (int argc, char** argv) {
     snprintf(outDir, sizeof(outDir), "%s", argv[2]);
     snprintf(fixture, sizeof(fixture), "%s/files", outDir);
 
-    // files/            carts/ notes.txt .hidden/
-    // files/carts/      sub/ broken.wasm watris.wasm
+    // files/            carts/ roms/ notes.txt .hidden/
+    // files/carts/      sub/ broken.wasm rom-loader.wasm watris.wasm
     // files/carts/sub/  typed-select.wasm
+    // files/roms/       data.rom
     snprintf(path, sizeof(path), "%s/carts/sub", fixture);
     lx_makeDirs(path);
     snprintf(path, sizeof(path), "%s/.hidden", fixture);
@@ -103,11 +104,24 @@ int main (int argc, char** argv) {
     snprintf(from, sizeof(from), "%s/tests/carts/watris.wasm", argv[1]);
     snprintf(path, sizeof(path), "%s/carts/watris.wasm", fixture);
     copyFile(from, path);
+    snprintf(path, sizeof(path), "%s/roms", fixture);
+    lx_makeDirs(path);
+    snprintf(from, sizeof(from), "%s/tests/input/rom-loader.rom", argv[1]);
+    snprintf(path, sizeof(path), "%s/roms/data.rom", fixture);
+    copyFile(from, path);
+    snprintf(from, sizeof(from), "%s/tests/carts/rom-loader.wasm", argv[1]);
+    snprintf(path, sizeof(path), "%s/carts/rom-loader.wasm", fixture);
+    copyFile(from, path);
     snprintf(from, sizeof(from), "%s/tests/carts/typed-select.wasm", argv[1]);
     snprintf(path, sizeof(path), "%s/carts/sub/typed-select.wasm", fixture);
     copyFile(from, path);
     char data[3072];
     snprintf(data, sizeof(data), "%s/data", outDir);
+    lx_makeDirs(data);                         // a previous run's remembered folders don't count
+    snprintf(path, sizeof(path), "%s/last-folder", data);
+    writeFile(path, "");
+    snprintf(path, sizeof(path), "%s/last-rom-folder", data);
+    writeFile(path, "");
 
     w4n_Host host = {
         .selfPath = argv[0], .dataDir = data, .paletteDirs = NULL,
@@ -124,7 +138,7 @@ int main (int argc, char** argv) {
 
     click(20, 15 + 1 * 9 + 2);                 // the carts/ row
     frames(1);
-    shot("browser-carts");                     // rows: ../ sub/ broken watris [Quit]
+    shot("browser-carts");                     // rows: ../ sub/ broken rom-loader watris [Quit]
     press(W4N_KEY_END);
     press(W4N_KEY_UP);                         // [Quit] is last while no cart runs
     press(W4N_KEY_RETURN);
@@ -170,9 +184,31 @@ int main (int argc, char** argv) {
     shot("browser-after-stop");                // no cart: [Quit] is back
     press(W4N_KEY_ESCAPE);                     // nothing to go back to
     expect(!quitRequested, "Esc in the browser without a cart does nothing");
-    press(W4N_KEY_END);
+
+    // A cart that loads a file: Load ROM in the pause menu, a file elsewhere.
+    press(W4N_KEY_DOWN);                       // broken -> rom-loader
     press(W4N_KEY_RETURN);
-    expect(quitRequested, "[Quit] quits");
+    expect(!strcmp(title, "rom-loader.wasm"), "rom-loader plays");
+    frames(5);
+    press(W4N_KEY_ESCAPE);
+    shot("pause-menu-load-rom");               // Resume Save Reset [Load ROM...] Open...
+    for (int i = 0; i < 3; i++) press(W4N_KEY_DOWN);
+    press(W4N_KEY_RETURN);
+    shot("rom-browser");                       // every file of carts/
+    press(W4N_KEY_HOME);
+    press(W4N_KEY_RETURN);                     // ../ -> files/, carts/ selected
+    press(W4N_KEY_DOWN);                       // roms/
+    press(W4N_KEY_RETURN);
+    press(W4N_KEY_DOWN);                       // data.rom
+    press(W4N_KEY_RETURN);
+    expect(!strcmp(title, "rom-loader.wasm - data.rom"), "Load ROM hands data.rom to the cart");
+    frames(5);
+    shot("rom-loaded");                        // size 912, checksum, last byte in the framebuffer
+
+    press(W4N_KEY_ESCAPE);
+    press(W4N_KEY_END);                        // Quit
+    press(W4N_KEY_RETURN);
+    expect(quitRequested, "Quit in the pause menu quits");
 
     // The browser remembers the folder of the last cart played.
     snprintf(path, sizeof(path), "%s/last-folder", data);
@@ -183,8 +219,18 @@ int main (int argc, char** argv) {
         last[n] = 0;
         fclose(f);
     }
-    snprintf(path, sizeof(path), "%s/carts/sub", fixture);
-    expect(!strcmp(last, path), "last-folder is carts/sub");
+    snprintf(path, sizeof(path), "%s/carts", fixture);
+    expect(!strcmp(last, path), "last-folder is carts (rom-loader's)");
+    snprintf(path, sizeof(path), "%s/last-rom-folder", data);
+    f = fopen(path, "rb");
+    last[0] = 0;
+    if (f) {
+        size_t n = fread(last, 1, sizeof(last) - 1, f);
+        last[n] = 0;
+        fclose(f);
+    }
+    snprintf(path, sizeof(path), "%s/roms", fixture);
+    expect(!strcmp(last, path), "last-rom-folder is roms");
 
     w4n_playerStop();
     printf("%d failure(s); pictures in %s\n", failures, outDir);

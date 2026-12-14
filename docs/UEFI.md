@@ -47,7 +47,7 @@ arguments), or on a UEFI Shell command line:
 
 ```
 W4.efi [options] [cart.wasm]
-W4.efi -headless cart.wasm [-frames N] [-input script.txt] [-every K] [-out file]
+W4.efi -headless cart.wasm [-frames N] [-input script.txt] [-every K] [-out file] [-rom file]
 W4.efi -batch FILE        one -headless (or -version) command line per line of FILE
 W4.efi -version
 ```

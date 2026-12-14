@@ -30,6 +30,11 @@ typedef struct {
     uint64_t audio;                  // fnv64 over all APU samples (735 stereo frames per video frame)
     uint64_t last;                   // fnv64 of the last frame (palette + framebuffer)
     long     frames;
+    // A file for carts that load one (w4_wasmLoadRom), handed over after the
+    // first frame (after start, as the web player does); romResult: its result.
+    const uint8_t* rom;
+    uint32_t romLength;
+    int      romResult;
     uint32_t lastPalette[4];
     uint8_t  lastFramebuffer[160 * 160 / 4];
 } w4n_HashState;

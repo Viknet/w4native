@@ -171,6 +171,10 @@ static void check (M3Result result) {
 }
 
 uint8_t* w4_wasmInit () {
+    return w4_wasmInitPages(1);
+}
+
+uint8_t* w4_wasmInitPages (int pages) {           // w4native: see wasm.h
     env = m3_NewEnvironment();
 
     // This is an arbitrary limit corresponding to the implementation details
@@ -184,9 +188,9 @@ uint8_t* w4_wasmInit () {
 
     runtime = m3_NewRuntime(env, wasm3StackSize, NULL);
 
-    runtime->memory.maxPages = 1;
-    runtime->memory.pageSize = wasm3StackSize;
-    ResizeMemory(runtime, 1);
+    runtime->memory.maxPages = pages;
+    runtime->memory.pageSize = 65536;
+    ResizeMemory(runtime, pages);
 
     return m3_GetMemory(runtime, NULL, 0);
 }
@@ -267,4 +271,31 @@ void w4_wasmCallUpdate () {
     if (update) {
         check(m3_CallV(update));
     }
+}
+
+// w4native: see wasm.h
+int w4_wasmHasRomLoader () {
+    IM3Function load = NULL;
+    return m3_FindFunction(&load, runtime, "loadRom") == m3Err_none && load != NULL;
+}
+
+int w4_wasmLoadRom (const uint8_t* data, uint32_t length) {
+    IM3Function load = NULL, buffer = NULL;
+    if (m3_FindFunction(&load, runtime, "loadRom") != m3Err_none || !load) {
+        return -1;
+    }
+    uint32_t address = 0x10000;
+    if (m3_FindFunction(&buffer, runtime, "getRomBuffer") == m3Err_none && buffer &&
+        m3_GetRetCount(buffer) == 1) {
+        check(m3_CallV(buffer, length));
+        check(m3_GetResultsV(buffer, &address));
+    }
+    uint32_t size = 0;
+    uint8_t* memory = m3_GetMemory(runtime, &size, 0);
+    if ((uint64_t)address + length > size) {
+        return -2;
+    }
+    memcpy(memory + address, data, length);
+    check(m3_CallV(load, length));
+    return 0;
 }

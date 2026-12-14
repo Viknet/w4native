@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: ISC
 // Desktop player logic shared by the platform layers (see player.h).
 //
-//   w4native [cart.wasm | -] [--scale N] [--fullscreen] [--mute]
+//   w4native [cart.wasm | -] [rom] [--scale N] [--fullscreen] [--mute]
 //            [--palettes DIR] [--palette NAME] [--version]
 //
-// Without a cart (and none bundled) the cart browser opens.
+// Without a cart (and none bundled) the cart browser opens. A second file is
+// handed to a cart that loads one (a Game Boy ROM for an emulator cart: it
+// exports loadRom); the pause menu's Load ROM picks another.
 //
 // Keys: P1 arrows + X/V/K/Space (X) + Z/C/Y/W/J (Z); P2 ESDF + LShift/Tab (X) + A/Q (Z)
 //       Esc (or a pad's Start) pause menu, F11 / Alt+Enter fullscreen,
@@ -24,6 +26,7 @@
 #include "wasm.h"
 #include "window.h"
 
+#include "boot.h"
 #include "cart.h"
 #include "palette.h"
 #include "player.h"
@@ -45,7 +48,7 @@
 #define W4N_VERSION "dev"
 #endif
 
-#define USAGE "usage: %s [cart.wasm | -] [--scale N] [--fullscreen] [--mute]\n" \
+#define USAGE "usage: %s [cart.wasm | -] [rom] [--scale N] [--fullscreen] [--mute]\n" \
               "       [--palettes DIR] [--palette NAME] [--version]\n"
 
 typedef struct {
@@ -78,6 +81,11 @@ static struct {
     uint8_t* memory;                     // wasm memory (WASM-4 memory map)
     void*    savestate;
     bool     haveSavestate;
+    bool     romLoader;                  // the cart takes a file (w4_wasmHasRomLoader)
+    uint8_t* rom;                        // the file it was given, handed over after start
+    uint32_t romLength;
+    char     romPath[4096];
+    bool     romPending;
 
     bool     keys[W4N_KEY_COUNT];
     uint8_t  pads[MAX_PADS];
@@ -109,6 +117,7 @@ static struct {
     Entry*   entries;
     int      entryCount, entryCapacity, browseSel, browseTop;
     bool     browseFromPause;
+    bool     browseRoms;                 // picking a file for the cart, not a cart
     char     status[64];
     long     statusUntil;
 
@@ -184,15 +193,15 @@ static void setStatus (const char* text) {
     p.statusUntil = p.frameCount + STATUS_FRAMES;
 }
 
-static void lastFolderPath (char* out, size_t size) {
-    snprintf(out, size, "%s/last-folder", p.host->dataDir ? p.host->dataDir : ".");
+static void lastFolderPath (char* out, size_t size, bool roms) {
+    snprintf(out, size, "%s/%s", p.host->dataDir ? p.host->dataDir : ".", roms ? "last-rom-folder" : "last-folder");
 }
 
-static void rememberFolder (const char* dir) {
+static void rememberFolder (const char* dir, bool roms) {
     if (!p.host->dataDir) return;
     char path[4200];
     p.host->makeDirs(p.host->dataDir);
-    lastFolderPath(path, sizeof(path));
+    lastFolderPath(path, sizeof(path), roms);
     FILE* f = fopen(path, "wb");
     if (f) {
         fputs(dir, f);
@@ -206,9 +215,53 @@ static void rememberFolder (const char* dir) {
 
 static void boot (void) {
     w4_wasmDestroy();                    // no-op before the first boot
-    p.memory = w4_wasmInit();
-    w4_runtimeInit(p.memory, &p.disk);
-    w4_wasmLoadModule(p.cart.bytes, (int)p.cart.length);
+    p.romLoader = false;
+    p.memory = w4n_bootCart(p.cart.bytes, p.cart.length, &p.disk);   // memory sized for the cart
+    void* state = realloc(p.savestate, (size_t)w4_runtimeSerializeSize());
+    if (state) p.savestate = state;
+    p.haveSavestate = false;
+    p.romLoader = w4_wasmHasRomLoader();
+    p.romPending = p.rom != NULL;        // handed over after start (the first frame)
+}
+
+// The cart's ROM file: hand it over (after start).
+static void giveRom (void) {
+    int r = w4_wasmLoadRom(p.rom, p.romLength);
+    if (r == -1) fprintf(stderr, "%s doesn't load files\n", p.cart.title);
+    else if (r == -2) fprintf(stderr, "%s: too large for the cart's memory\n", p.romPath);
+}
+
+static void setWindowTitle (void) {
+    if (!p.host->setTitle) return;
+    if (!p.haveCart) {
+        p.host->setTitle("w4native");
+    } else if (p.rom) {
+        char title[512];
+        const char* base = strrchr(p.romPath, '/');
+        snprintf(title, sizeof(title), "%.200s - %.200s", p.cart.title, base ? base + 1 : p.romPath);
+        p.host->setTitle(title);
+    } else {
+        p.host->setTitle(p.cart.title);
+    }
+}
+
+// Read a file for the cart; false (and a status) if it can't be read.
+static bool readRom (const char* path) {
+    FILE* f = fopen(path, "rb");
+    long size = -1;
+    if (f && fseek(f, 0, SEEK_END) == 0) size = ftell(f);
+    uint8_t* data = size > 0 && size <= (W4N_MAX_PAGES << 16) ? malloc((size_t)size) : NULL;
+    bool ok = data && fseek(f, 0, SEEK_SET) == 0 && fread(data, 1, (size_t)size, f) == (size_t)size;
+    if (f) fclose(f);
+    if (!ok) {
+        free(data);
+        return false;
+    }
+    free(p.rom);
+    p.rom = data;
+    p.romLength = (uint32_t)size;
+    snprintf(p.romPath, sizeof(p.romPath), "%s", path);
+    return true;
 }
 
 static void persistDisk (void) {
@@ -225,7 +278,9 @@ static void cartStopped (const char* message) {
     snprintf(p.msgText, sizeof(p.msgText), "%.100s\n\n%.400s", p.cart.title, message);
     p.haveCart = false;
     w4n_cartFree(&p.cart);
-    if (p.host->setTitle) p.host->setTitle("w4native");
+    free(p.rom);
+    p.rom = NULL;
+    setWindowTitle();
     enterMode(MODE_MESSAGE);
 }
 
@@ -261,6 +316,10 @@ static bool loadCart (const char* path) {
     p.cart = cart;
     p.haveCart = true;
     p.haveSavestate = false;
+    free(p.rom);                         // a new cart starts without a file
+    p.rom = NULL;
+    p.romLength = 0;
+    p.romPath[0] = 0;
     snprintf(p.cartPath, sizeof(p.cartPath), "%s", path && strcmp(path, "-") != 0 ? path : "");
     if (path == NULL && p.host->dataDir) {
         // Bundled cart: keep saves in the per-user data directory.
@@ -289,13 +348,31 @@ static void playCart (const char* path) {
         return;
     }
     if (!recovering(boot)) return;
-    if (p.host->setTitle) p.host->setTitle(p.cart.title);
+    setWindowTitle();
     if (p.cartPath[0]) {
         char dir[4096];
         snprintf(dir, sizeof(dir), "%s", p.cartPath);
         parentPath(dir, NULL, 0);
-        rememberFolder(dir);
+        rememberFolder(dir, false);
     }
+    enterMode(MODE_PLAY);
+}
+
+// Give the running cart a file (Load ROM): restart it with the file.
+static void playRom (const char* path) {
+    if (!readRom(path)) {
+        const char* base = strrchr(path, '/');
+        char text[64];
+        snprintf(text, sizeof(text), "Cannot read %.40s", base ? base + 1 : path);
+        setStatus(text);
+        return;
+    }
+    if (!recovering(boot)) return;
+    setWindowTitle();
+    char dir[4096];
+    snprintf(dir, sizeof(dir), "%s", path);
+    parentPath(dir, NULL, 0);
+    rememberFolder(dir, true);
     enterMode(MODE_PLAY);
 }
 
@@ -509,7 +586,7 @@ static void enterMode (int mode) {
 // Pause menu
 // ---------------------------------------------------------------------------
 
-enum { ITEM_RESUME, ITEM_SAVE, ITEM_LOAD, ITEM_RESET, ITEM_OPEN, ITEM_PALETTE, ITEM_REVERSE, ITEM_FULLSCREEN, ITEM_QUIT };
+enum { ITEM_RESUME, ITEM_SAVE, ITEM_LOAD, ITEM_RESET, ITEM_ROM, ITEM_OPEN, ITEM_PALETTE, ITEM_REVERSE, ITEM_FULLSCREEN, ITEM_QUIT };
 
 static int pauseItems (int items[16]) {
     int n = 0;
@@ -517,6 +594,7 @@ static int pauseItems (int items[16]) {
     items[n++] = ITEM_SAVE;
     if (p.haveSavestate) items[n++] = ITEM_LOAD;
     items[n++] = ITEM_RESET;
+    if (p.romLoader) items[n++] = ITEM_ROM;
     items[n++] = ITEM_OPEN;
     items[n++] = ITEM_PALETTE;
     items[n++] = ITEM_REVERSE;
@@ -531,6 +609,7 @@ static void pauseLabel (int item, char* text, size_t size) {
         case ITEM_SAVE:       snprintf(text, size, "Save state"); break;
         case ITEM_LOAD:       snprintf(text, size, "Load state"); break;
         case ITEM_RESET:      snprintf(text, size, "Reset cart"); break;
+        case ITEM_ROM:        snprintf(text, size, "Load ROM..."); break;
         case ITEM_OPEN:       snprintf(text, size, "Open cart..."); break;
         case ITEM_PALETTE: {
             char label[64];
@@ -571,8 +650,20 @@ static void pauseActivate (int item, int delta) {
         case ITEM_RESET:
             if (recovering(boot)) enterMode(MODE_PLAY);
             break;
+        case ITEM_ROM: {
+            p.browseFromPause = true;
+            p.browseRoms = true;
+            char dir[4096] = "", name[256] = "";
+            if (p.romPath[0]) {
+                snprintf(dir, sizeof(dir), "%s", p.romPath);
+                parentPath(dir, name, sizeof(name));
+            }
+            openBrowser(dir[0] ? dir : NULL, name[0] ? name : NULL);
+            break;
+        }
         case ITEM_OPEN:
             p.browseFromPause = true;
+            p.browseRoms = false;                 // carts
             openBrowserForCart();
             break;
         case ITEM_PALETTE:
@@ -642,7 +733,7 @@ static void pauseFrame (void) {
 
 static void addEntry (const char* name, bool isDir, void* user) {
     (void)user;
-    if (name[0] == '.' || (!isDir && !endsWith(name, ".wasm"))) return;
+    if (name[0] == '.' || (!isDir && !p.browseRoms && !endsWith(name, ".wasm"))) return;
     if (p.entryCount == p.entryCapacity) {
         int cap = p.entryCapacity ? p.entryCapacity * 2 : 64;
         Entry* grown = realloc(p.entries, (size_t)cap * sizeof(Entry));
@@ -685,13 +776,16 @@ static void openBrowser (const char* dir, const char* focus) {
     if (dir) {
         snprintf(start, sizeof(start), "%s", dir);
     } else {
-        char path[4200];
-        lastFolderPath(path, sizeof(path));
-        FILE* f = p.host->dataDir ? fopen(path, "rb") : NULL;
-        if (f) {
-            size_t n = fread(start, 1, sizeof(start) - 1, f);
-            start[n] = 0;
-            fclose(f);
+        // The last folder used (for files: else the carts' one); an empty file: none.
+        for (int roms = p.browseRoms; roms >= 0 && !start[0]; roms--) {
+            char path[4200];
+            lastFolderPath(path, sizeof(path), roms);
+            FILE* f = p.host->dataDir ? fopen(path, "rb") : NULL;
+            if (f) {
+                size_t n = fread(start, 1, sizeof(start) - 1, f);
+                start[n] = 0;
+                fclose(f);
+            }
         }
         if (!start[0] && p.host->currentDir && p.host->currentDir(start, sizeof(start)) && !strcmp(start, "/")) {
             start[0] = 0;                // started from a file manager: home is a better place
@@ -732,6 +826,7 @@ static void browseActivate (int row) {
         char path[4096];
         joinPath(path, sizeof(path), p.dir, e->name);
         if (e->isDir) openBrowser(path, NULL);
+        else if (p.browseRoms) playRom(path);
         else playCart(path);
     } else if (p.host->quit) {
         p.host->quit();                  // [Quit]
@@ -792,6 +887,7 @@ static void browseFrame (void) {
             const Entry* e = &p.entries[r - first];
             size_t len = strlen(e->name);
             if (e->isDir) snprintf(line, sizeof(line), "%.*s/", COLS - 2, e->name);
+            else if (p.browseRoms) snprintf(line, sizeof(line), "%.*s", COLS - 1, e->name);
             else snprintf(line, sizeof(line), "%.*s", (int)(len - 5 < COLS - 1 ? len - 5 : COLS - 1), e->name);
         } else {
             snprintf(line, sizeof(line), "[Quit]");
@@ -803,7 +899,7 @@ static void browseFrame (void) {
             uiText(line, 4, ry, 4);
         }
     }
-    if (p.entryCount == 0) uiText("(no carts here)", 4, 15 + (first + (p.haveCart ? 0 : 1)) * 9 + 4, 3);
+    if (p.entryCount == 0) uiText(p.browseRoms ? "(empty folder)" : "(no carts here)", 4, 15 + (first + (p.haveCart ? 0 : 1)) * 9 + 4, 3);
 
     // Footer: a status message, else a hint.
     const char* footer = p.frameCount < p.statusUntil ? p.status : "Enter open  Bksp up";
@@ -823,6 +919,7 @@ static void messageFrame (void) {
     // Ignore the first half second: keys still held from the game.
     if (p.uiFrames > 30 && ((nav & (NAV_OK | NAV_BACK | NAV_CLOSE)) || click)) {
         p.browseFromPause = false;
+        p.browseRoms = false;
         if (p.cartPath[0]) {             // the cart's folder, with the cart selected
             char dir[4096], name[256];
             snprintf(dir, sizeof(dir), "%s", p.cartPath);
@@ -1020,6 +1117,10 @@ void w4n_playerFrame (void) {
     w4_runtimeSetMouse((int16_t)floorDiv(p.pointerX - p.viewX, s), (int16_t)floorDiv(p.pointerY - p.viewY, s),
                        p.pointerButtons);
     if (!recovering(w4_runtimeUpdate)) return;   // start/update, APU tick, composite
+    if (p.romPending) {                  // after start, as the web player does
+        p.romPending = false;
+        if (!recovering(giveRom)) return;
+    }
     if (p.frameCount % DISK_CHECK_FRAMES == 0) persistDisk();
 }
 
@@ -1100,6 +1201,7 @@ bool w4n_playerRender (uint32_t* pixels, int width, int height, int stride, bool
 
 int w4n_playerStart (int argc, char** argv, const w4n_Host* host, w4n_PlayerOptions* o) {
     const char* cartPath = NULL;
+    const char* romPath = NULL;
     const char* paletteDir = getenv("W4N_PALETTES");
     const char* paletteName = NULL;
     p.host = host;
@@ -1122,12 +1224,12 @@ int w4n_playerStart (int argc, char** argv, const w4n_Host* host, w4n_PlayerOpti
         } else if (argv[i][0] == '-' && argv[i][1] != 0) {
             fprintf(stderr, "unknown option %s\n", argv[i]);
             return 2;
-        } else cartPath = argv[i];
+        } else if (!cartPath) cartPath = argv[i];
+        else romPath = argv[i];
     }
     if (o->scale < 1) o->scale = 1;
 
     memcpy(p.cartPalette, defaultPalette, sizeof(p.cartPalette));
-    p.savestate = malloc((size_t)w4_runtimeSerializeSize());
     w4_fatalHandler = onFatal;
 
     p.paletteIndex = -1;
@@ -1153,12 +1255,22 @@ int w4n_playerStart (int argc, char** argv, const w4n_Host* host, w4n_PlayerOpti
     } else if (w4n_cartHasBundle(host->selfPath)) {
         loadCart(NULL);
     }
+    if (p.haveCart && romPath && !readRom(romPath)) {
+        fprintf(stderr, "cannot read %s\n", romPath);
+        return 1;
+    }
     if (p.haveCart) {
         if (recovering(boot)) enterMode(MODE_PLAY);
     } else {
         openBrowser(NULL, NULL);
     }
-    o->title = p.haveCart ? p.cart.title : "w4native";
+    static char title[512];
+    snprintf(title, sizeof(title), "%s", p.haveCart ? p.cart.title : "w4native");
+    if (p.haveCart && p.rom) {
+        const char* base = strrchr(p.romPath, '/');
+        snprintf(title, sizeof(title), "%.200s - %.200s", p.cart.title, base ? base + 1 : p.romPath);
+    }
+    o->title = title;
     return 0;
 }
 
@@ -1168,4 +1280,5 @@ void w4n_playerStop (void) {
     free(p.savestate);
     free(p.palettes);
     free(p.entries);
+    free(p.rom);
 }

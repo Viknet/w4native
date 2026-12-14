@@ -15,6 +15,7 @@ FRAMES=1500
 run_one () {
   local cart=$1 args=(--frames "$FRAMES")
   [[ -f input/$cart.txt ]] && args+=(--input "input/$cart.txt")
+  [[ -f input/$cart.rom ]] && args+=(--rom "input/$cart.rom")      # a file for carts that load one
   "$RUNNER" "carts/$cart.wasm" "${args[@]}" | grep '^W4HASH'
 }
 

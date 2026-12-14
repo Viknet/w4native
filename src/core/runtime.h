@@ -27,6 +27,10 @@ void w4_runtimeInit (uint8_t* memory, w4_Disk* disk);
 // sets it and does not return from it (longjmp); unset, the process exits.
 extern void (*w4_fatalHandler) (const char* message);
 
+// w4native: the size of the cart's memory when it is larger than 64 KiB (after
+// w4_runtimeInit): host calls may then use all of it, and savestates keep it.
+void w4_runtimeSetMemorySize (uint32_t bytes);
+
 void w4_runtimeSetGamepad (int idx, uint8_t gamepad);
 void w4_runtimeSetMouse (int16_t x, int16_t y, uint8_t buttons);
 

@@ -16,13 +16,15 @@ on bare PC firmware (UEFI).
 ## Usage
 
 ```
-w4native cart.wasm [--scale N] [--fullscreen] [--mute]
+w4native cart.wasm [rom] [--scale N] [--fullscreen] [--mute]
                    [--palettes DIR] [--palette NAME]
 w4native -          # read the cart from stdin
 w4native            # the cart bundled into the executable, else the cart browser
 ```
 
 Without a cart, w4native opens its **cart browser**: folders and `.wasm` files, starting in the folder of the last cart played. Esc (or a gamepad's Start) during a game opens the **pause menu**: resume, save or load state, reset, open another cart, display palette, fullscreen, quit. On macOS, File ▸ Open (Cmd+O) also picks a cart.
+
+**Carts that load a file**, such as the Game Boy emulator [wasm4-metaboy](https://github.com/klknn/wasm4-metaboy), work too: `w4native metaboy.wasm game.gb` hands the cart its ROM, and **Load ROM…** in the pause menu picks another one. w4native gives a cart as much memory as it declares (WASM-4 carts have 64 KiB; metaboy asks for 2 MiB, up to 16 MiB is allowed) and, after its `start`, copies the file to the address its `getRomBuffer` export returns and calls its `loadRom(size)` export, as metaboy's web page does.
 
 | Keys | |
 |---|---|

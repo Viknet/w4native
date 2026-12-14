@@ -6,6 +6,7 @@
 
 #include "apu.h"
 #include "runtime.h"
+#include "wasm.h"
 
 #define FNV_OFFSET 0xcbf29ce484222325ull
 #define FNV_PRIME  0x100000001b3ull
@@ -174,6 +175,7 @@ void w4n_hashRun (w4n_HashState* st, const w4n_Script* script, long frames,
         w4_runtimeSetMouse(mouseX, mouseY, mouseButtons);
 
         w4_runtimeUpdate();                       // start/update, APU tick, composite
+        if (f == 0 && st->rom) st->romResult = w4_wasmLoadRom(st->rom, st->romLength);
 
         w4_apuWriteSamples(samples, SAMPLES_PER_FRAME);
         st->audio = fnv(st->audio, samples, sizeof(samples));

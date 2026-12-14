@@ -39,6 +39,7 @@ typedef struct {
 } SerializedState;
 
 static Memory* memory;
+static uint32_t memorySize = 1 << 16;           // w4native: w4_runtimeSetMemorySize
 static w4_Disk* disk;
 static bool firstFrame;
 
@@ -69,7 +70,7 @@ static uint32_t mul_u32_with_overflow_check(uint32_t a, uint32_t b)
 static void bounds_check(const void *sp, size_t sz)
 {
     const void *memory_sp = (const void *)memory;
-    const void *memory_ep = (const uint8_t *)memory_sp + (1 << 16);
+    const void *memory_ep = (const uint8_t *)memory_sp + memorySize;
     const void *ep = (const uint8_t *)sp + sz;
     if (ep < sp || sp < memory_sp || memory_ep < ep) {
         out_of_bounds_access();
@@ -79,7 +80,7 @@ static void bounds_check(const void *sp, size_t sz)
 static void bounds_check_cstr(const char *p)
 {
     const void *memory_sp = (const void *)memory;
-    const void *memory_ep = (const uint8_t *)memory_sp + (1 << 16);
+    const void *memory_ep = (const uint8_t *)memory_sp + memorySize;
     if (p < memory_sp || memory_ep <= p) {
         out_of_bounds_access();
     }
@@ -90,8 +91,13 @@ static void bounds_check_cstr(const char *p)
     }
 }
 
+void w4_runtimeSetMemorySize (uint32_t bytes) {
+    memorySize = bytes < (1u << 16) ? 1u << 16 : bytes;
+}
+
 void w4_runtimeInit (uint8_t* memoryBytes, w4_Disk* diskArg) {
     memory = (Memory*)memoryBytes;
+    memorySize = 1 << 16;
     disk = diskArg;
     firstFrame = true;
 
@@ -292,8 +298,9 @@ void w4_runtimeUpdate () {
     w4_windowComposite(palette, memory->framebuffer);
 }
 
+// w4native: memory beyond the first 64 KiB follows the state.
 int w4_runtimeSerializeSize () {
-    return sizeof(SerializedState);
+    return (int)(sizeof(SerializedState) + (memorySize - (1 << 16)));
 }
 
 void w4_runtimeSerialize (void* dest) {
@@ -301,6 +308,7 @@ void w4_runtimeSerialize (void* dest) {
     memcpy(&state->memory, memory, 1 << 16);
     memcpy(&state->disk, disk, sizeof(w4_Disk));
     state->firstFrame = firstFrame;
+    memcpy((uint8_t*)dest + sizeof(SerializedState), (const uint8_t*)memory + (1 << 16), memorySize - (1 << 16));
 }
 
 void w4_runtimeUnserialize (const void* src) {
@@ -308,4 +316,5 @@ void w4_runtimeUnserialize (const void* src) {
     memcpy(memory, &state->memory, 1 << 16);
     memcpy(disk, &state->disk, sizeof(w4_Disk));
     firstFrame = state->firstFrame;
+    memcpy((uint8_t*)memory + (1 << 16), (const uint8_t*)src + sizeof(SerializedState), memorySize - (1 << 16));
 }

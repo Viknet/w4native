@@ -21,6 +21,7 @@
 #include "W4.h"
 #include "runtime.h"
 #include "wasm.h"
+#include "boot.h"
 #include "bundle.h"
 
 #define FB_BYTES  (160 * 160 / 4)
@@ -354,13 +355,14 @@ Boot (
   }
 
   UiSetCartMemory (NULL);
-  mS.Memory = w4_wasmInit ();
   mS.Booted = TRUE;
-  w4_runtimeInit (mS.Memory, &mS.Disk);
-  UiSetCartMemory (mS.Memory);
   CodeBegin ();                          // runs the cart's start()
-  w4_wasmLoadModule (mS.Cart->Bytes, (int)mS.Cart->Size);
+  mS.Memory = w4n_bootCart (mS.Cart->Bytes, mS.Cart->Size, &mS.Disk);   // memory sized for the cart
   CodeEnd ();
+  UiSetCartMemory (mS.Memory);
+  if (mS.State == NULL) {                // sized for the cart's memory (freed when it ends)
+    mS.State = AllocatePool ((UINTN)w4_runtimeSerializeSize ());
+  }
 }
 
 STATIC
@@ -394,7 +396,6 @@ PlayCart (
 
   ZeroMem (&mS, sizeof (mS));
   mS.Cart  = Cart;
-  mS.State = AllocatePool ((UINTN)w4_runtimeSerializeSize ());
   DiskPaths ();
   DiskLoad ();
   LogPrint ("play: %a (%d bytes)\n", Cart->Path, Cart->Size);

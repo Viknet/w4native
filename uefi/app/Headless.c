@@ -16,6 +16,7 @@
 #include "runtime.h"
 #include "wasm.h"
 #include "hashrun.h"
+#include "boot.h"
 
 STATIC w4n_HashState  mState;
 
@@ -68,7 +69,10 @@ RunHeadless (
   CONST CHAR8  *Cart;
   CONST CHAR8  *Input;
   CONST CHAR8  *Out;
+  CONST CHAR8  *Rom;
   CONST CHAR8  *A;
+  VOID         *RomBytes = NULL;
+  UINTN        RomSize = 0;
   UINTN        Frames;
   UINTN        Every;
   UINTN        I;
@@ -78,7 +82,6 @@ RunHeadless (
   UINTN        TextSize;
   w4n_Script   Script;
   STATIC w4_Disk  Disk;                 // deterministic: always starts empty
-  UINT8        *Memory;
   CHAR8        Line[96];
   CHAR8        Record[256];
   CHAR8        Name[64];
@@ -88,6 +91,7 @@ RunHeadless (
   Cart   = NULL;
   Input  = NULL;
   Out    = NULL;
+  Rom    = NULL;
   Frames = 600;
   Every  = 0;
   for (I = FirstArg; I < ArgCount (); I++) {
@@ -100,6 +104,8 @@ RunHeadless (
       Every = AsciiStrDecimalToUintn (ArgGet (++I));
     } else if ((AsciiStrCmp (A, "-out") == 0) && (I + 1 < ArgCount ())) {
       Out = ArgGet (++I);
+    } else if ((AsciiStrCmp (A, "-rom") == 0) && (I + 1 < ArgCount ())) {
+      Rom = ArgGet (++I);                // a file for carts that load one
     } else if (A[0] == '-') {
       LogPrint ("unknown option %a\n", A);
       return EFI_INVALID_PARAMETER;
@@ -109,7 +115,7 @@ RunHeadless (
   }
 
   if (Cart == NULL) {
-    LogPrint ("usage: W4.efi -headless cart.wasm [-frames N] [-input script] [-every K] [-out file]\n");
+    LogPrint ("usage: W4.efi -headless cart.wasm [-frames N] [-input script] [-every K] [-out file] [-rom file]\n");
     return EFI_INVALID_PARAMETER;
   }
 
@@ -135,12 +141,24 @@ RunHeadless (
     }
   }
 
+  if (Rom != NULL) {
+    Status = FileRead (Rom, &RomBytes, &RomSize);
+    if (EFI_ERROR (Status)) {
+      LogPrint ("cannot read %a: %r\n", Rom, Status);
+      return Status;
+    }
+  }
+
   gW4Composite = HashComposite;
-  Memory       = w4_wasmInit ();
-  w4_runtimeInit (Memory, &Disk);
-  w4_wasmLoadModule (Bytes, (int)Size);
+  w4n_bootCart (Bytes, Size, &Disk);    // memory sized for the cart
+  mState.rom       = RomBytes;           // handed to the cart after its first frame (NULL: none)
+  mState.romLength = (uint32_t)RomSize;
+  mState.romResult = 0;
 
   w4n_hashRun (&mState, Input != NULL ? &Script : NULL, (long)Frames, (long)Every, PrintFrame, NULL);
+  if (mState.romResult != 0) {
+    LogPrint ("%a: %a\n", Rom, mState.romResult == -1 ? "the cart doesn't load files" : "too large for the cart's memory");
+  }
 
   w4n_hashLine (&mState, Line, sizeof (Line));
   LogPrint ("%a\n", Line);
@@ -164,5 +182,9 @@ RunHeadless (
   w4_wasmDestroy ();
   w4n_scriptFree (&Script);
   FreePool (Bytes);
+  if (RomBytes != NULL) {
+    FreePool (RomBytes);
+  }
+
   return EFI_SUCCESS;
 }

@@ -27,7 +27,7 @@ UNAME   := $(shell uname -s)
 # --- sources -----------------------------------------------------------------
 CORE_SRC   := src/core/runtime.c src/core/apu.c src/core/framebuffer.c src/core/util.c \
               src/core/backend/wasm_wasm3.c $(wildcard src/wasm3/*.c)
-COMMON_SRC := src/common/bundle.c src/common/cart.c src/common/hashrun.c src/common/palette.c
+COMMON_SRC := src/common/boot.c src/common/bundle.c src/common/cart.c src/common/hashrun.c src/common/palette.c
 PLAYER_COMMON_SRC := src/common/player.c src/common/png.c
 
 # -ffp-contract=off: no fused multiply-add, so audio hashes match on every CPU.
@@ -111,7 +111,7 @@ UEFI_LAUNCHER_SRC := $(wildcard uefi/launcher/*.c)
 UEFI_RT_SRC  := $(wildcard uefi/rt/*.c)
 UEFI_LIBC_SRC := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
                  $(wildcard src/libc/musl/*.c) src/libc/uefi/alloc.c src/libc/uefi/sys.c
-UEFI_CORE_SRC := $(CORE_SRC) src/common/bundle.c src/common/hashrun.c src/common/palette.c
+UEFI_CORE_SRC := $(CORE_SRC) src/common/boot.c src/common/bundle.c src/common/hashrun.c src/common/palette.c
 uobj = $(patsubst %.c,$(UEFI_BUILD)/obj/%.o,$(1))
 
 $(call uobj,$(UEFI_APP_SRC) $(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC)): $(UEFI_BUILD)/obj/%.o: %.c

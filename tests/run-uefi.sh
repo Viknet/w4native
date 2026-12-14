@@ -23,6 +23,10 @@ while read -r cart frames _; do
     cp "$ROOT/tests/input/$cart.txt" "$ESP/input/"
     input="-input input\\$cart.txt"
   fi
+  if [[ -f $ROOT/tests/input/$cart.rom ]]; then
+    cp "$ROOT/tests/input/$cart.rom" "$ESP/input/"
+    input="$input -rom input\\$cart.rom"
+  fi
   printf -- '-headless carts\\%s.wasm -frames %s %s -out results.txt\r\n' "$cart" "$frames" "$input"
 done < "$GOLDEN" > "$ESP/w4native/batch.txt"
 

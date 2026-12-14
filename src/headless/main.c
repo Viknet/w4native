@@ -2,7 +2,7 @@
 // Deterministic headless runner: the correctness reference for every frontend.
 //
 //   w4native-headless cart.wasm [--frames N] [--input script.txt] [--dump out.ppm]
-//                               [--disk path] [--every K]
+//                               [--disk path] [--every K] [--rom file]
 //
 // Runs N frames (default 600 = 10 s) as fast as possible, feeding input from a
 // script, and prints one result line:
@@ -11,7 +11,8 @@
 //          all APU samples> final=<fnv64 of the last frame>
 //
 // --every K additionally prints "W4FRAME <n> <fnv64>" every K frames, to find
-// the first diverging frame when two builds disagree. The script format and
+// the first diverging frame when two builds disagree. --rom hands a file to a
+// cart that loads one (e.g. a Game Boy ROM), after the first frame. The script format and
 // the hashing live in src/common/hashrun.c, shared with the UEFI build.
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@
 #include "wasm.h"
 #include "window.h"
 
+#include "../common/boot.h"
 #include "../common/cart.h"
 #include "../common/hashrun.h"
 
@@ -82,7 +84,7 @@ static void dumpPpm (const char* path) {
 }
 
 int main (int argc, char** argv) {
-    const char *cartPath = NULL, *scriptPath = NULL, *dumpPath = NULL, *diskPath = NULL;
+    const char *cartPath = NULL, *scriptPath = NULL, *dumpPath = NULL, *diskPath = NULL, *romPath = NULL;
     long frames = 600, every = 0;
 
     for (int i = 1; i < argc; i++) {
@@ -91,11 +93,12 @@ int main (int argc, char** argv) {
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc) dumpPath = argv[++i];
         else if (!strcmp(argv[i], "--disk") && i + 1 < argc) diskPath = argv[++i];
         else if (!strcmp(argv[i], "--every") && i + 1 < argc) every = atol(argv[++i]);
+        else if (!strcmp(argv[i], "--rom") && i + 1 < argc) romPath = argv[++i];
         else if (argv[i][0] == '-' && argv[i][1] != 0) { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
         else cartPath = argv[i];
     }
     if (!cartPath) {
-        fprintf(stderr, "usage: %s cart.wasm [--frames N] [--input script] [--dump out.ppm] [--disk path] [--every K]\n", argv[0]);
+        fprintf(stderr, "usage: %s cart.wasm [--frames N] [--input script] [--dump out.ppm] [--disk path] [--every K] [--rom file]\n", argv[0]);
         return 2;
     }
 
@@ -111,11 +114,29 @@ int main (int argc, char** argv) {
     w4n_Script script = {0};
     if (scriptPath) loadScript(scriptPath, &script);
 
-    uint8_t* memory = w4_wasmInit();
-    w4_runtimeInit(memory, &disk);
-    w4_wasmLoadModule(cart.bytes, (int)cart.length);
+    w4n_bootCart(cart.bytes, cart.length, &disk);
+
+    uint8_t* rom = NULL;
+    if (romPath) {
+        FILE* f = fopen(romPath, "rb");
+        long size = -1;
+        if (f && fseek(f, 0, SEEK_END) == 0) size = ftell(f);
+        if (size < 0 || fseek(f, 0, SEEK_SET) != 0 || !(rom = malloc((size_t)size + 1)) ||
+            fread(rom, 1, (size_t)size, f) != (size_t)size) {
+            fprintf(stderr, "cannot read %s\n", romPath);
+            return 2;
+        }
+        fclose(f);
+        state.rom = rom;
+        state.romLength = (uint32_t)size;
+    }
 
     w4n_hashRun(&state, scriptPath ? &script : NULL, frames, every, printFrame, NULL);
+    if (rom && state.romResult) {
+        fprintf(stderr, "%s: %s\n", romPath, state.romResult == -1 ? "the cart doesn't load files (no loadRom export)"
+                                                                     : "too large for the cart's memory");
+        return 1;
+    }
 
     char line[96];
     w4n_hashLine(&state, line, sizeof(line));
