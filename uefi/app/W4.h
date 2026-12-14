@@ -459,6 +459,7 @@ typedef enum {
   MenuSaveState,
   MenuLoadState,
   MenuReset,
+  MenuLoadRom,                          // pick a file for a cart that loads one
   MenuBack,                             // to the cart list
   MenuExit,                             // to the Shell / firmware
   MenuPowerOff
@@ -470,7 +471,8 @@ UiPauseMenu (
   IN CONST UINT32  *CartPalette,
   IN CONST CHAR8   *Title,
   IN BOOLEAN       HaveState,
-  IN BOOLEAN       CanGoBack
+  IN BOOLEAN       CanGoBack,
+  IN BOOLEAN       CanLoadRom
   );
 
 // Returns the chosen index into Items, or MenuExit / MenuPowerOff negated - 1.
@@ -478,6 +480,14 @@ INTN
 UiPicker (
   IN FILE_ITEM  *Items,
   IN UINTN      Count
+  );
+
+// A list of files under a title, with [Back]: the chosen index, or -1.
+INTN
+UiFilePicker (
+  IN CONST CHAR8  *Title,
+  IN FILE_ITEM    *Items,
+  IN UINTN        Count
   );
 
 VOID

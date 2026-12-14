@@ -124,9 +124,79 @@ typedef struct {
   UINT8      Ignore[4];
   BOOLEAN    SkipPresent;               // behind schedule: run the game, don't show this frame
   UINT8      Skipped;                   // frames not shown in a row                 // buttons held since the menu / picker: ignored until released
+  BOOLEAN    RomLoader;                 // the cart takes a file (w4_wasmHasRomLoader)
+  UINT8      *Rom;                      // the file it was given (Load ROM), handed over after start
+  UINTN      RomSize;
+  BOOLEAN    RomPending;
 } SESSION;
 
 STATIC SESSION  mS;
+
+//
+// Load ROM: a file from \roms\ on any drive for a cart that loads one
+// (e.g. a Game Boy ROM for the wasm4-metaboy emulator cart).
+//
+STATIC
+BOOLEAN
+ChooseRom (
+  VOID
+  )
+{
+  FILE_ITEM   *Items = NULL;
+  UINTN       Count  = 0, V;
+  CHAR8       Dir[32];
+  INTN        Choice;
+  VOID        *Data;
+  UINTN       Size;
+  EFI_STATUS  Status;
+  CHAR8       Text[FILE_PATH_MAX + 64];
+
+  for (V = 0; V < FileVolumeCount (); V++) {
+    AsciiSPrint (Dir, sizeof (Dir), "vol%d:\\roms", V);
+    FileList (Dir, "", &Items, &Count);
+  }
+
+  if (Count == 0) {
+    UiMessage ("No ROMs", "Put the files for this cart (e.g. Game Boy .gb ROMs) in \\roms\\ on a FAT drive (USB stick).");
+    return FALSE;
+  }
+
+  for (V = 1; V < Count; V++) {          // by name
+    FILE_ITEM  Item = Items[V];
+    UINTN      J    = V;
+
+    while (J > 0 && AsciiStriCmp (Items[J - 1].Name, Item.Name) > 0) {
+      Items[J] = Items[J - 1];
+      J--;
+    }
+
+    Items[J] = Item;
+  }
+
+  Choice = UiFilePicker ("Load ROM", Items, Count);
+  if (Choice < 0) {
+    FreePool (Items);
+    return FALSE;
+  }
+
+  Status = FileRead (Items[Choice].Path, &Data, &Size);
+  if (EFI_ERROR (Status)) {
+    AsciiSPrint (Text, sizeof (Text), "%a\n\n%r", Items[Choice].Path, Status);
+    UiMessage ("Cannot read the ROM", Text);
+    FreePool (Items);
+    return FALSE;
+  }
+
+  LogPrint ("play: ROM %a (%d bytes)\n", Items[Choice].Path, Size);
+  if (mS.Rom != NULL) {
+    FreePool (mS.Rom);
+  }
+
+  mS.Rom     = Data;
+  mS.RomSize = Size;
+  FreePool (Items);
+  return TRUE;
+}
 
 //
 // Cart files
@@ -363,6 +433,9 @@ Boot (
   if (mS.State == NULL) {                // sized for the cart's memory (freed when it ends)
     mS.State = AllocatePool ((UINTN)w4_runtimeSerializeSize ());
   }
+
+  mS.RomLoader  = w4_wasmHasRomLoader () != 0;
+  mS.RomPending = mS.Rom != NULL;        // handed over after start (the first frame)
 }
 
 STATIC
@@ -485,7 +558,7 @@ PlayCart (
     if (mS.In.Menu) {
       gW4RecoverArmed = FALSE;           // the menu doesn't run cart code
       DiskFlush (TRUE);
-      Result = UiPauseMenu (mS.Frame, mS.CartPalette, Cart->Title, mS.HaveState, CanGoBack);
+      Result = UiPauseMenu (mS.Frame, mS.CartPalette, Cart->Title, mS.HaveState, CanGoBack, mS.RomLoader);
       VideoInvalidate ();
       InputFlush ();
       SetMem (mS.Ignore, sizeof (mS.Ignore), 0xFF);   // the button that chose the item
@@ -498,6 +571,17 @@ PlayCart (
         w4_runtimeUnserialize (mS.State);
       } else if (Result == MenuReset) {
         Boot ();
+      } else if (Result == MenuLoadRom) {
+        gW4RecoverArmed = FALSE;
+        BOOLEAN  Chosen = ChooseRom ();  // a menu: no cart code runs
+        VideoInvalidate ();
+        InputFlush ();
+        SetMem (mS.Ignore, sizeof (mS.Ignore), 0xFF);
+        FrameResync ();
+        gW4RecoverArmed = TRUE;
+        if (Chosen) {
+          Boot ();                       // the cart starts again with the file
+        }
       } else if (Result == MenuBack || Result == MenuExit || Result == MenuPowerOff) {
         break;
       }
@@ -508,6 +592,16 @@ PlayCart (
     SetInput ();
     CodeBegin ();
     w4_runtimeUpdate ();
+    if (mS.RomPending) {                 // after start, as the web player does
+      INT32  Rc;
+
+      mS.RomPending = FALSE;
+      Rc = w4_wasmLoadRom (mS.Rom, (UINT32)mS.RomSize);
+      if (Rc != 0) {
+        LogPrint ("play: %a\n", Rc == -1 ? "the cart doesn't load files" : "the ROM is too large for the cart's memory");
+      }
+    }
+
     {
       UINT64  T = CodeEnd ();
 
@@ -550,6 +644,10 @@ Done:
 
   if (mS.State != NULL) {
     FreePool (mS.State);
+  }
+
+  if (mS.Rom != NULL) {
+    FreePool (mS.Rom);
   }
 
   ZeroMem (&mS, sizeof (mS));

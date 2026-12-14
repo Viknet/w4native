@@ -418,10 +418,11 @@ UiPauseMenu (
   IN CONST UINT32  *CartPalette,
   IN CONST CHAR8   *Title,
   IN BOOLEAN       HaveState,
-  IN BOOLEAN       CanGoBack
+  IN BOOLEAN       CanGoBack,
+  IN BOOLEAN       CanLoadRom
   )
 {
-  MENU_ITEM    Items[10];
+  MENU_ITEM    Items[11];
   UINTN        Count = 0, Sel = 0, I, K;
   INPUT_STATE  In;
   CHAR8        Line[COLS + 1];
@@ -435,6 +436,9 @@ UiPauseMenu (
   }
 
   Items[Count++] = (MENU_ITEM){ "Reset cart", MenuReset, FALSE, FALSE };
+  if (CanLoadRom) {
+    Items[Count++] = (MENU_ITEM){ "Load ROM...", MenuLoadRom, FALSE, FALSE };
+  }
   Items[Count++] = (MENU_ITEM){ NULL, MenuResume, TRUE, FALSE };
   Items[Count++] = (MENU_ITEM){ "Reverse colours", MenuResume, FALSE, TRUE };
   if (CanGoBack) {
@@ -592,6 +596,78 @@ UiPicker (
         return -(INTN)(Sel == Count ? MenuExit : MenuPowerOff) - 1;
       } else if (PaletteHotkey (Key)) {
         // palettes can be tried out here too
+      }
+    }
+  }
+}
+
+//
+// File picker (Load ROM): the files under a title, then [Back].
+//
+INTN
+UiFilePicker (
+  IN CONST CHAR8  *Title,
+  IN FILE_ITEM    *Items,
+  IN UINTN        Count
+  )
+{
+  UINTN        Total = Count + 1;       // + [Back]
+  UINTN        Rows  = 15;
+  STATIC UINTN Sel;
+  UINTN        First, I, K;
+  INPUT_STATE  In;
+  CHAR8        Line[COLS + 1];
+  UINT32       Key;
+
+  if (Sel >= Total) {
+    Sel = 0;
+  }
+
+  FrameResync ();
+  for ( ; ;) {
+    First = Sel >= Rows ? Sel - Rows + 1 : 0;
+    UiTarget (mUiFb);
+    UiRect (0, 0, 160, 160, 1, 0);
+    UiRect (0, 0, 160, 12, 4, 0);
+    AsciiStrnCpyS (Line, sizeof (Line), Title, COLS - 1);
+    UiText (Line, 4, 2, 1, 0);
+    for (I = First; I < Total && I < First + Rows; I++) {
+      INT32  Y = 16 + (INT32)(I - First) * 9;
+
+      if (I < Count) {
+        AsciiStrnCpyS (Line, sizeof (Line), Items[I].Name, COLS - 1);
+      } else {
+        AsciiStrCpyS (Line, sizeof (Line), "[Back]");
+      }
+
+      if (I == Sel) {
+        UiRect (0, Y - 1, 160, 9, 4, 0);
+        UiText (Line, 4, Y, 1, 0);
+      } else {
+        UiText (Line, 4, Y, 4, 0);
+      }
+    }
+
+    UiTarget (NULL);
+    UiFrame (NULL, &In);
+    if (In.Quit) {
+      return -1;
+    }
+
+    for (K = 0; K < In.KeyCount; K++) {
+      Key = In.Keys[K];
+      if (IsKey (Key, SCAN_UP, 0)) {
+        Sel = (Sel + Total - 1) % Total;
+      } else if (IsKey (Key, SCAN_DOWN, 0)) {
+        Sel = (Sel + 1) % Total;
+      } else if (IsKey (Key, SCAN_PAGE_UP, 0) || IsKey (Key, SCAN_LEFT, 0)) {
+        Sel = Sel > Rows ? Sel - Rows : 0;
+      } else if (IsKey (Key, SCAN_PAGE_DOWN, 0) || IsKey (Key, SCAN_RIGHT, 0)) {
+        Sel = MIN (Sel + Rows, Total - 1);
+      } else if (IsKey (Key, SCAN_ESC, 0) && !(Key & INPUT_KEY_REPEAT)) {
+        return -1;
+      } else if (IsActivate (Key)) {
+        return Sel < Count ? (INTN)Sel : -1;
       }
     }
   }

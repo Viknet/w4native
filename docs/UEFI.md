@@ -23,6 +23,7 @@ then boot the PC from it (boot menu key, often F12, F11 or Esc).
 \W4.args                  optional: the launcher's A key prefills these arguments
 \carts\*.wasm             listed by the cart picker
 \carts\*.disk             saves, next to their cart
+\roms\*                  files for carts that load one (Load ROM, e.g. Game Boy ROMs)
 \w4native\palettes\*.hex  display palettes
 \w4native\options.txt     optional: arguments for W4.efi when it is started without any
 \w4native\w4native.log    written on exit: what W4.efi found and did
@@ -38,6 +39,12 @@ Carts are listed from `\carts\` on every FAT volume the firmware can read,
 and from the folder W4.efi is in. A cart bundled into `W4.efi` (upstream
 `w4 bundle`, or appended as described in the desktop README) starts
 directly without the picker.
+
+**Carts that load a file**, like the Game Boy emulator
+[wasm4-metaboy](https://github.com/klknn/wasm4-metaboy), get the memory they
+declare (up to 16 MiB) and a **Load ROM…** item in the pause menu. It lists
+the files in `\roms\` on every FAT volume; the cart starts again with the
+chosen file, handed over after its `start` (Reset hands it over again).
 
 ## Options
 
