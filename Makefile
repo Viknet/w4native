@@ -21,7 +21,7 @@
 .DEFAULT_GOAL := all
 CC      ?= cc
 OPT     ?= -O2
-VERSION := 0.4.0
+VERSION := 0.5.0
 UNAME   := $(shell uname -s)
 
 # --- sources -----------------------------------------------------------------
