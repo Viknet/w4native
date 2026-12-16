@@ -358,7 +358,7 @@ static CVReturn displayLinkCallback (CVDisplayLinkRef link, const CVTimeStamp* n
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         if (CVDisplayLinkCreateWithActiveCGDisplays(&cvLink) == kCVReturnSuccess) {
             CVDisplayLinkSetOutputCallback(cvLink, displayLinkCallback, (__bridge void*)self);
-            [self windowDidChangeScreen:nil];
+            [self followScreen];
             CVDisplayLinkStart(cvLink);
         }
 #pragma clang diagnostic pop
@@ -420,6 +420,11 @@ static CVReturn displayLinkCallback (CVDisplayLinkRef link, const CVTimeStamp* n
 
 - (void)windowDidChangeScreen:(NSNotification*)n {
     (void)n;
+    [self followScreen];
+}
+
+// The CVDisplayLink follows the screen the window is on.
+- (void)followScreen {
     if (!cvLink) return;
     NSNumber* display = window.screen.deviceDescription[@"NSScreenNumber"];
 #pragma clang diagnostic push
