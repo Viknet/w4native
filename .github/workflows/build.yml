@@ -43,7 +43,9 @@ jobs:
         run: |
           for b in build/out/w4native build/out/w4native-headless; do
             file "$b"
-            if readelf -lW "$b" | grep -q INTERP || readelf -dW "$b" | grep -q NEEDED; then
+            # grep without -q reads all input: with pipefail, an early exit
+            # would SIGPIPE readelf and turn a match into a pass.
+            if readelf -lW "$b" | grep INTERP >/dev/null || readelf -dW "$b" | grep NEEDED >/dev/null; then
               echo "::error::$b is dynamically linked"; exit 1
             fi
           done
@@ -177,7 +179,7 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
-        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+        run: cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
 
       - name: Create draft release
         env:

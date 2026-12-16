@@ -31,7 +31,7 @@ if [[ ${2:-} == --update ]]; then
 fi
 
 fail=0
-while read -r cart frames expected; do
+while read -r cart _frames expected; do
   got=$(run_one "$cart")
   if [[ $got == "$expected" ]]; then
     echo "ok    $cart"

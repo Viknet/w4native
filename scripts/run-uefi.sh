@@ -53,7 +53,7 @@ else
   rm -rf "$ESP"; mkdir -p "$ESP/EFI/BOOT" "$ESP/carts" "$ESP/w4native"
   cp "$EFI" "$ESP/W4.efi"
   cp "$ROOT"/tests/carts/*.wasm "$ESP/carts/"
-  cp -r "$ROOT/palettes" "$ESP/w4native/palettes"
+  cp -R "$ROOT/palettes" "$ESP/w4native/palettes"
   if [[ $DIRECT -eq 1 ]]; then
     cp "$EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
   else
@@ -64,6 +64,7 @@ else
 fi
 
 cp "$OVMF_VARS" "$WORK/OVMF_VARS.fd"          # fresh NVRAM every run
+# shellcheck disable=SC2054  # commas separate QEMU sub-options
 ARGS=(
   -machine q35 -m 512M -smp "$SMP"
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE"
@@ -73,6 +74,7 @@ ARGS=(
 )
 [[ -z ${NOKVM:-} && -r /dev/kvm && -w /dev/kvm ]] && ARGS+=(-enable-kvm -cpu host)
 if [[ $GRAPHIC -eq 1 ]]; then ARGS+=(-serial stdio); else ARGS+=(-nographic); fi
+# shellcheck disable=SC2054
 [[ $USB -eq 1 ]] && ARGS+=(-device qemu-xhci,id=xhci -device usb-kbd -device usb-mouse -device usb-tablet)
 # shellcheck disable=SC2206
 [[ -n ${QEMU_EXTRA:-} ]] && ARGS+=($QEMU_EXTRA)
