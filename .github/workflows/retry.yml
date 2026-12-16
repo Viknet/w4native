@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: ISC
+# Reruns a build once when a job was cancelled before it ever got a runner
+# (GitHub's "job was not acquired by Runner" - it happens to macOS jobs when
+# hosted runners are short). Real failures and second attempts are left alone.
+name: retry
+
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.run_attempt == 1 &&
+      contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - name: Rerun jobs that never started
+        run: |
+          # A job that never got a runner: cancelled, no runner, no steps.
+          stuck=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq \
+            '[.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0) | .name] | join(", ")')
+          if [ -z "$stuck" ]; then
+            echo "No job was stuck waiting for a runner; nothing to retry."
+            exit 0
+          fi
+          echo "::notice::Never started: $stuck - rerunning the failed jobs of run $RUN once."
+          gh run rerun "$RUN" --failed

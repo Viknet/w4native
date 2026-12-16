@@ -11,6 +11,12 @@ every pull request:
 
 The files are attached to each run as artifacts.
 
+Hosted runners are sometimes short (mostly macOS): a job can be cancelled
+after waiting 15 minutes without ever starting. `.github/workflows/retry.yml`
+then reruns that run's failed jobs once (with the jobs that depend on them,
+such as the draft release). A second such cancellation is left for you:
+`gh run rerun RUN_ID --failed`.
+
 To release version X.Y.Z:
 
 1. Set `VERSION := X.Y.Z` in the `Makefile` (every build takes it from
