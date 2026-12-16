@@ -2,7 +2,9 @@
 // Minimal Wayland client: the wire protocol over the compositor's socket,
 // without libwayland. Uses wl_compositor, wl_shm (two buffers in a memfd),
 // xdg_wm_base/xdg_toplevel, zxdg_decoration_manager_v1 (server-side frame
-// when offered), wl_seat keyboard (evdev key codes) and pointer.
+// when offered), wl_seat keyboard (evdev key codes) and pointer. With
+// wp_fractional_scale_v1 and wp_viewporter, buffers have the output's exact
+// pixel size (e.g. 150% scaling), so the whole-scale picture is not resampled.
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +24,8 @@ static int outFds[4], outFdCount;
 static uint32_t nextId = 2;              // 1 is wl_display
 
 // --- objects ------------------------------------------------------------------
-static uint32_t registry, compositor, shm, wmBase, seat, decoManager;
+static uint32_t registry, compositor, shm, wmBase, seat, decoManager, viewporter, fractionManager;
+static uint32_t viewport, fraction;
 static uint32_t surface, xdgSurface, toplevel, decoration, keyboard, pointer;
 static uint32_t syncCb, frameCb;
 static uint32_t compositorVersion, seatVersion;
@@ -31,7 +34,8 @@ static bool syncDone;
 // --- window state -------------------------------------------------------------
 static int  width, height;              // logical size
 static int  pendingW, pendingH;
-static int  scale = 1;                  // buffer scale
+static int  scale = 1;                  // buffer scale (whole; without fractional scaling)
+static uint32_t fractionalScale;        // preferred scale in 120ths, 0 = not known
 static bool configured, fullscreen, pendingFullscreen, needRedraw;
 
 typedef struct {
@@ -39,6 +43,7 @@ typedef struct {
     bool     busy;
     int      w, h;                      // buffer pixels
     size_t   offset;
+    bool     borders;                   // has the black borders for its size
 } Buffer;
 
 static uint32_t pool;
@@ -158,6 +163,7 @@ static Buffer* freeBuffer (int w, int h) {
             b->w = w;
             b->h = h;
             b->offset = (size_t)i * bytes;
+            b->borders = false;
             // wl_shm_pool.create_buffer(id, offset, width, height, stride, format XRGB8888 = 1)
             request(pool, 0, "uuuuuu", b->id, (uint32_t)b->offset, (uint32_t)w, (uint32_t)h, (uint32_t)(w * 4), 1u);
             return b;
@@ -197,11 +203,20 @@ static void global (uint32_t name, const char* iface, uint32_t version) {
         seat = bind(name, iface, seatVersion);
     } else if (!strcmp(iface, "zxdg_decoration_manager_v1")) {
         decoManager = bind(name, iface, 1);
+    } else if (!strcmp(iface, "wp_viewporter")) {
+        viewporter = bind(name, iface, 1);
+    } else if (!strcmp(iface, "wp_fractional_scale_manager_v1")) {
+        fractionManager = bind(name, iface, 1);
     }
 }
 
+static bool fractional (void) {
+    return viewport && fractionalScale > 0;
+}
+
 static void pointerUpdate (void) {
-    w4n_playerSetPointer((int)(pointerX * scale), (int)(pointerY * scale), pointerButtons);
+    double s = fractional() ? fractionalScale / 120.0 : scale;
+    w4n_playerSetPointer((int)(pointerX * s), (int)(pointerY * s), pointerButtons);
 }
 
 static void event (uint32_t obj, uint32_t op, const uint32_t* a, size_t words) {
@@ -254,6 +269,11 @@ static void event (uint32_t obj, uint32_t op, const uint32_t* a, size_t words) {
                 scale = s;
                 needRedraw = true;
             }
+        }
+    } else if (obj == fraction && op == 0) {               // preferred_scale (120ths)
+        if (a[0] > 0 && a[0] != fractionalScale) {
+            fractionalScale = a[0];
+            needRedraw = true;
         }
     } else if (obj == seat && op == 0) {                   // capabilities
         uint32_t caps = a[0];
@@ -377,6 +397,12 @@ static int wlOpen (const char* title, int w, int h, bool fs) {
     request(toplevel, 2, "s", title);                       // set_title
     request(toplevel, 3, "s", "io.github.viknet.w4native"); // set_app_id
     request(toplevel, 8, "uu", 160u, 160u);                 // set_min_size
+    if (viewporter && fractionManager) {
+        viewport = newId();
+        request(viewporter, 1, "uu", viewport, surface);    // get_viewport
+        fraction = newId();
+        request(fractionManager, 1, "uu", fraction, surface);   // get_fractional_scale
+    }
     if (decoManager) {
         decoration = newId();
         request(decoManager, 1, "uu", decoration, toplevel);
@@ -407,19 +433,33 @@ static int wlFd (void) {
 static void wlPresent (void) {
     if (!configured || lx_quit) return;
     if (frameCb && !needRedraw) return;                    // the last frame is not shown yet (or hidden)
-    int bw = width * scale, bh = height * scale;
+    // Fractional: buffer pixels = output pixels (rounded as the protocol says),
+    // the viewport maps them onto the logical size. Else a whole buffer scale.
+    bool frac = fractional();
+    int bw = frac ? (int)(((uint64_t)width * fractionalScale + 60) / 120) : width * scale;
+    int bh = frac ? (int)(((uint64_t)height * fractionalScale + 60) / 120) : height * scale;
     Buffer* b = freeBuffer(bw, bh);
     if (!b) return;
     uint32_t* pixels = (uint32_t*)(poolMem + b->offset);
     // Each render draws the whole picture, so it doesn't matter which buffer
-    // was shown last; unchanged pictures are not sent at all.
-    if (!w4n_playerRender(pixels, bw, bh, bw, needRedraw)) return;
+    // was shown last; borders are drawn once per buffer. Unchanged pictures
+    // are not sent at all.
+    w4n_View v;
+    bool borders = !b->borders;
+    if (!lx_renderPicture(pixels, bw, bh, bw, needRedraw || borders, borders, &v)) return;
     needRedraw = false;
+    b->borders = true;
     b->busy = true;
-    if (compositorVersion >= 3) request(surface, 8, "u", (uint32_t)scale);   // set_buffer_scale
+    if (compositorVersion >= 3) request(surface, 8, "u", frac ? 1u : (uint32_t)scale);   // set_buffer_scale
+    if (frac) request(viewport, 2, "uu", (uint32_t)width, (uint32_t)height);       // set_destination
     request(surface, 1, "uuu", b->id, 0u, 0u);              // attach
-    if (compositorVersion >= 4) request(surface, 9, "uuuu", 0u, 0u, (uint32_t)bw, (uint32_t)bh);   // damage_buffer
-    else request(surface, 2, "uuuu", 0u, 0u, (uint32_t)width, (uint32_t)height);
+    if (compositorVersion >= 4) {                           // damage_buffer: the picture (or all)
+        if (borders) request(surface, 9, "uuuu", 0u, 0u, (uint32_t)bw, (uint32_t)bh);
+        else request(surface, 9, "uuuu", (uint32_t)(v.x < 0 ? 0 : v.x), (uint32_t)(v.y < 0 ? 0 : v.y),
+                     (uint32_t)(160 * v.scale), (uint32_t)(160 * v.scale));
+    } else {
+        request(surface, 2, "uuuu", 0u, 0u, (uint32_t)width, (uint32_t)height);
+    }
     frameCb = newId();
     request(surface, 3, "u", frameCb);                      // frame
     request(surface, 6, "");                                // commit

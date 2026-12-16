@@ -67,6 +67,11 @@ typedef struct {
 } lx_Display;
 
 extern const lx_Display lx_wayland, lx_x11;
+
+// Displays draw through this: w4n_playerRender, timed when W4N_STATS is set.
+bool lx_render (uint32_t* pixels, int width, int height, int stride, bool force);
+bool lx_renderSource (uint32_t* pixels, int width, int height, bool force, w4n_View* view);
+bool lx_renderPicture (uint32_t* pixels, int width, int height, int stride, bool force, bool borders, w4n_View* view);
 extern bool lx_quit;                     // window closed
 
 // Map a Linux evdev key code (KEY_*) to the player's keys.

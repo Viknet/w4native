@@ -128,6 +128,68 @@ static void quit (void) {
 
 // ---------------------------------------------------------------------------
 
+// --- timing (W4N_STATS=1): averages and maxima on stderr every 300 frames ----
+enum { STAT_CART, STAT_RENDER, STAT_SEND, STAT_N };
+static bool stats;
+static struct { uint32_t n; uint64_t sum, max; } st[STAT_N];
+static uint64_t renderNs;                // render time inside the current present
+static int renderW, renderH;
+
+static void statAdd (int k, uint64_t ns) {
+    st[k].n++;
+    st[k].sum += ns;
+    if (ns > st[k].max) st[k].max = ns;
+}
+
+static void statPrint (const char* display) {
+    static const char* names[STAT_N] = { "cart", "render", "send" };
+    fprintf(stderr, "stats %s %dx%d:", display, renderW, renderH);
+    for (int k = 0; k < STAT_N; k++) {
+        if (st[k].n == 0) { fprintf(stderr, "  %s -", names[k]); continue; }
+        fprintf(stderr, "  %s %u x avg %.3f max %.3f ms", names[k], st[k].n,
+                (double)st[k].sum / st[k].n / 1e6, (double)st[k].max / 1e6);
+    }
+    fprintf(stderr, "\n");
+    memset(st, 0, sizeof(st));
+}
+
+bool lx_renderSource (uint32_t* pixels, int width, int height, bool force, w4n_View* view) {
+    uint64_t t0 = stats ? w4sys_nanotime() : 0;
+    bool drawn = w4n_playerRenderSource(pixels, width, height, force, view);
+    if (stats && drawn) {
+        renderNs = w4sys_nanotime() - t0;
+        statAdd(STAT_RENDER, renderNs);
+        renderW = width;
+        renderH = height;
+    }
+    return drawn;
+}
+
+bool lx_renderPicture (uint32_t* pixels, int width, int height, int stride, bool force, bool borders, w4n_View* view) {
+    uint64_t t0 = stats ? w4sys_nanotime() : 0;
+    bool drawn = w4n_playerRenderPicture(pixels, width, height, stride, force, borders, view);
+    if (stats && drawn) {
+        renderNs = w4sys_nanotime() - t0;
+        statAdd(STAT_RENDER, renderNs);
+        renderW = width;
+        renderH = height;
+    }
+    return drawn;
+}
+
+bool lx_render (uint32_t* pixels, int width, int height, int stride, bool force) {
+    if (!stats) return w4n_playerRender(pixels, width, height, stride, force);
+    uint64_t t0 = w4sys_nanotime();
+    bool drawn = w4n_playerRender(pixels, width, height, stride, force);
+    if (drawn) {
+        renderNs = w4sys_nanotime() - t0;
+        statAdd(STAT_RENDER, renderNs);
+        renderW = width;
+        renderH = height;
+    }
+    return drawn;
+}
+
 int main (int argc, char** argv) {
     static char self[4096], dataDir[4096], palettes1[4096], palettes2[4096];
     long n = w4sys4(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", self, sizeof(self) - 1);
@@ -188,6 +250,7 @@ int main (int argc, char** argv) {
         fprintf(stderr, "w4native: display %s, sound %s\n", display->name, audio ? audio->name : "none");
     }
 
+    stats = getenv("W4N_STATS") != NULL;
     uint64_t next = w4sys_nanotime();
     uint64_t lastFrame = next;
     while (!lx_quit) {
@@ -218,12 +281,20 @@ int main (int argc, char** argv) {
         if (now >= next) {
             // Fixed 60 Hz timestep: catch up at most 2 frames, then resync.
             for (int steps = 0; now >= next && steps < 2; steps++) {
+                uint64_t t0 = stats ? w4sys_nanotime() : 0;
                 w4n_playerFrame();
+                if (stats) statAdd(STAT_CART, w4sys_nanotime() - t0);
                 next += W4N_FRAME_NS;
             }
             if (now >= next) next = now + W4N_FRAME_NS;
             lastFrame = now;
+            uint64_t t0 = stats ? w4sys_nanotime() : 0;
+            renderNs = 0;
             display->present();
+            if (stats) {
+                if (renderNs) statAdd(STAT_SEND, w4sys_nanotime() - t0 - renderNs);
+                if (st[STAT_CART].n >= 300) statPrint(display->name);
+            }
         }
         if (audio) audio->service();
         (void)lastFrame;

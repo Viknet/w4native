@@ -74,5 +74,21 @@ void w4n_playerAudio (int16_t* stereo, size_t frames);   // 44.1 kHz s16 interle
 // XRGB8888 buffer. Returns false when nothing changed since the last call with
 // the same buffer size and force == false.
 bool w4n_playerRender (uint32_t* pixels, int width, int height, int stride, bool force);
+
+// Where the picture sits in a width x height output: top-left corner and the
+// whole scale (the layout w4n_playerRender uses).
+typedef struct { int x, y, scale; } w4n_View;
+
+// w4n_playerRender, but the black borders around the picture are drawn only
+// when borders is true (a buffer that already has them for this size can skip
+// them); *view (may be NULL) gets the picture's place.
+bool w4n_playerRenderPicture (uint32_t* pixels, int width, int height, int stride, bool force, bool borders,
+                              w4n_View* view);
+
+// For displays that scale the picture themselves (whole scale, nearest
+// neighbour): the 160x160 picture, and in *view where it goes in a width x
+// height output (the pointer is mapped through the same layout). Returns false
+// when nothing changed since the last call, unless force.
+bool w4n_playerRenderSource (uint32_t pixels[160 * 160], int width, int height, bool force, w4n_View* view);
 // The 160x160 picture as shown (display palette and overlay), XRGB8888.
 void w4n_playerPicture (uint32_t pixels[160 * 160]);

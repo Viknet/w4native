@@ -1185,16 +1185,16 @@ void w4n_playerPicture (uint32_t pixels[W * H]) {
     for (int i = 0; i < W * H; i++) pixels[i] = pal[(fb[i >> 2] >> ((i & 3) * 2)) & 3];
 }
 
-bool w4n_playerRender (uint32_t* pixels, int width, int height, int stride, bool force) {
-    uint8_t fb[FB_BYTES];
-    uint32_t pal[4];
+// Take the picture as shown now; false when it, the palette and the output
+// size are unchanged since the last call (and not force). Sets the layout.
+static bool takeFrame (uint8_t fb[FB_BYTES], uint32_t pal[4], int width, int height, bool force) {
     shownFrame(fb, pal);
     if (!force && width == p.shownW && height == p.shownH && memcmp(fb, p.shown, FB_BYTES) == 0 &&
-        memcmp(pal, p.shownPalette, sizeof(pal)) == 0) {
+        memcmp(pal, p.shownPalette, 4 * sizeof(uint32_t)) == 0) {
         return false;
     }
     memcpy(p.shown, fb, FB_BYTES);
-    memcpy(p.shownPalette, pal, sizeof(pal));
+    memcpy(p.shownPalette, pal, 4 * sizeof(uint32_t));
     p.shownW = width;
     p.shownH = height;
 
@@ -1203,28 +1203,74 @@ bool w4n_playerRender (uint32_t* pixels, int width, int height, int stride, bool
     p.viewScale = s < 1 ? 1 : s;
     p.viewX = (width - W * p.viewScale) / 2;
     p.viewY = (height - H * p.viewScale) / 2;
+    return true;
+}
+
+static void giveView (w4n_View* view) {
+    if (view) *view = (w4n_View){ p.viewX, p.viewY, p.viewScale };
+}
+
+bool w4n_playerRenderPicture (uint32_t* pixels, int width, int height, int stride, bool force, bool borders,
+                              w4n_View* view) {
+    uint8_t fb[FB_BYTES];
+    uint32_t pal[4];
+    if (!takeFrame(fb, pal, width, height, force)) return false;
+    giveView(view);
 
     // Expand each source row once, then copy it viewScale times.
-    for (int y = 0; y < height; y++) {
+    int x0 = p.viewX > 0 ? p.viewX : 0;
+    int x1 = p.viewX + W * p.viewScale < width ? p.viewX + W * p.viewScale : width;
+    int y0 = borders ? 0 : (p.viewY > 0 ? p.viewY : 0);
+    int y1 = borders ? height : (p.viewY + H * p.viewScale < height ? p.viewY + H * p.viewScale : height);
+    for (int y = y0; y < y1; y++) {
         uint32_t* row = pixels + (size_t)y * (size_t)stride;
         int sy = floorDiv(y - p.viewY, p.viewScale);
         if (sy < 0 || sy >= H) {
             memset(row, 0, (size_t)width * 4);
             continue;
         }
-        if (y > 0 && floorDiv(y - 1 - p.viewY, p.viewScale) == sy) {
-            memcpy(row, row - stride, (size_t)width * 4);
+        if (y > y0 && floorDiv(y - 1 - p.viewY, p.viewScale) == sy) {
+            memcpy(row + x0, row + x0 - stride, (size_t)(x1 - x0) * 4);
+            if (borders) {
+                memset(row, 0, (size_t)x0 * 4);
+                memset(row + x1, 0, (size_t)(width - x1) * 4);
+            }
             continue;
         }
-        int x = 0;
-        for (; x < p.viewX && x < width; x++) row[x] = 0;
-        const uint8_t* src = fb + sy * (W / 4);
-        for (int sx = 0; sx < W; sx++) {
-            uint32_t c = pal[(src[sx >> 2] >> ((sx & 3) * 2)) & 3];
-            for (int r = 0; r < p.viewScale && x < width; r++) row[x++] = c;
+        if (borders) {
+            memset(row, 0, (size_t)x0 * 4);
+            memset(row + x1, 0, (size_t)(width - x1) * 4);
         }
-        for (; x < width; x++) row[x] = 0;
+        const uint8_t* src = fb + sy * (W / 4);
+        if (x0 == p.viewX && x1 == p.viewX + W * p.viewScale) {          // the picture fits: no clipping
+            uint32_t* out = row + x0;
+            for (int sx = 0; sx < W; sx++) {
+                uint32_t c = pal[(src[sx >> 2] >> ((sx & 3) * 2)) & 3];
+                for (int r = 0; r < p.viewScale; r++) *out++ = c;
+            }
+        } else {
+            int x = p.viewX;
+            for (int sx = 0; sx < W; sx++) {
+                uint32_t c = pal[(src[sx >> 2] >> ((sx & 3) * 2)) & 3];
+                for (int r = 0; r < p.viewScale; r++, x++) {
+                    if (x >= x0 && x < x1) row[x] = c;
+                }
+            }
+        }
     }
+    return true;
+}
+
+bool w4n_playerRender (uint32_t* pixels, int width, int height, int stride, bool force) {
+    return w4n_playerRenderPicture(pixels, width, height, stride, force, true, NULL);
+}
+
+bool w4n_playerRenderSource (uint32_t pixels[160 * 160], int width, int height, bool force, w4n_View* view) {
+    uint8_t fb[FB_BYTES];
+    uint32_t pal[4];
+    if (!takeFrame(fb, pal, width, height, force)) return false;
+    giveView(view);
+    for (int i = 0; i < W * H; i++) pixels[i] = pal[(fb[i >> 2] >> ((i & 3) * 2)) & 3];
     return true;
 }
 

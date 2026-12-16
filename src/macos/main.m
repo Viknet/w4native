@@ -131,16 +131,17 @@ static w4n_Key keyFromCode (unsigned short code) {
 }
 
 // ---------------------------------------------------------------------------
-// The view: shows the rendered picture as its layer's contents
+// The view: shows the picture in a sublayer that Core Animation scales on the
+// GPU (whole scale, nearest neighbour), on the view's black background.
 // ---------------------------------------------------------------------------
 
 @interface W4View : NSView
 @end
 
 @implementation W4View {
-    uint32_t* pixels;
-    size_t    capacity;
-    int       width, height;
+    uint32_t  source[160 * 160];
+    CALayer*  picture;
+    int       width, height;          // in device pixels
     uint8_t   mouseButtons;
 }
 
@@ -152,30 +153,43 @@ static w4n_Key keyFromCode (unsigned short code) {
     CGFloat s = window.backingScaleFactor;
     int w = (int)(self.bounds.size.width * s), h = (int)(self.bounds.size.height * s);
     if (w < 1 || h < 1) return;
+    if (!picture) {
+        picture = [CALayer layer];
+        picture.magnificationFilter = kCAFilterNearest;
+        picture.minificationFilter = kCAFilterNearest;
+        picture.contentsGravity = kCAGravityResize;
+        picture.edgeAntialiasingMask = 0;
+        [self.layer addSublayer:picture];
+        force = YES;
+    }
     if (w != width || h != height) {
-        size_t need = (size_t)w * (size_t)h;
-        if (need > capacity) {
-            uint32_t* p = realloc(pixels, need * 4);
-            if (!p) return;
-            pixels = p;
-            capacity = need;
-        }
         width = w;
         height = h;
         force = YES;
     }
-    if (!w4n_playerRender(pixels, w, h, w, force)) return;
+    w4n_View v;
+    if (!w4n_playerRenderSource(source, w, h, force, &v)) return;
+
+    // An image of its own for every frame: Core Animation may read it after
+    // this returns, so it must not share memory that the next frame rewrites.
+    CFDataRef data = CFDataCreate(NULL, (const UInt8*)source, sizeof(source));
+    CGDataProviderRef provider = data ? CGDataProviderCreateWithCFData(data) : NULL;
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(pixels, (size_t)w, (size_t)h, 8, (size_t)w * 4, cs,
-        kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
-    CGImageRef image = ctx ? CGBitmapContextCreateImage(ctx) : NULL;   // a copy
+    CGImageRef image = provider ? CGImageCreate(160, 160, 8, 32, 160 * 4, cs,
+        kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, provider, NULL, false, kCGRenderingIntentDefault) : NULL;
+
+    // The picture's place in points, at whole device pixels.
+    CGFloat side = 160.0 * v.scale / s, left = v.x / s, top = v.y / s;
+    CGFloat y = self.layer.geometryFlipped ? top : self.bounds.size.height - top - side;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    self.layer.contents = (__bridge id)image;
+    picture.frame = CGRectMake(left, y, side, side);
+    picture.contents = (__bridge id)image;
     [CATransaction commit];
     if (image) CGImageRelease(image);
-    if (ctx) CGContextRelease(ctx);
     CGColorSpaceRelease(cs);
+    if (provider) CGDataProviderRelease(provider);
+    if (data) CFRelease(data);
 }
 
 - (void)keyDown:(NSEvent*)e {
@@ -305,8 +319,6 @@ static uint64_t nowNs (void) {
     view = [[W4View alloc] initWithFrame:r];
     view.wantsLayer = YES;
     view.layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
-    view.layer.magnificationFilter = kCAFilterNearest;
-    view.layer.contentsGravity = kCAGravityResize;
     window.contentView = view;
     [window makeFirstResponder:view];
     [window center];

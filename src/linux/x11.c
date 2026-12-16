@@ -28,6 +28,17 @@ static uint32_t* next;                  // the new picture
 static bool     redrawAll, fullscreen;
 static int      pointerX, pointerY;
 static uint8_t  pointerButtons;
+static uint32_t errors;                 // X errors seen (setup checks for new ones)
+
+// RENDER: the server scales the 160x160 picture itself (whole scale, nearest
+// neighbour) and draws it with one request, so a frame is never shown half
+// drawn. Without the extension, the picture is scaled here and sent with
+// PutImage (rows that changed).
+static uint8_t  renderOp;               // RENDER's major opcode, 0 = not used
+static uint32_t srcPixmap, srcPicture, winPicture;
+static uint32_t* source;                // the 160x160 picture
+static int      transformScale;         // scale the source transform is set for
+static w4n_View view;
 
 // ---------------------------------------------------------------------------
 // Sending
@@ -89,6 +100,9 @@ static void readMore (void) {
     }
 }
 
+static uint8_t replyData[16384];        // the part of the last awaited reply after 32 bytes
+static size_t  replyDataLen;
+
 static uint16_t u16at (const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static uint32_t u32at (const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
 
@@ -100,7 +114,8 @@ static void pointerEvent (const uint8_t* e) {
 static void handleEvent (const uint8_t* e, const uint8_t* following, size_t followingLen, bool* skipNext) {
     switch (e[0] & 0x7f) {
         case 0:                                             // error
-            fprintf(stderr, "x11: error %u (request %u)\n", e[1], e[10]);
+            errors++;
+            fprintf(stderr, "x11: error %u (request %u.%u)\n", e[1], e[10], u16at(e + 8));
             break;
         case 2:                                             // KeyPress
         case 3:                                             // KeyRelease
@@ -167,6 +182,8 @@ static bool process (bool wantReply, uint8_t reply[32]) {
         if (e[0] == 1) {
             if (wantReply && u16at(e + 2) == sequence) {
                 memcpy(reply, e, 32);
+                replyDataLen = size - 32 < sizeof(replyData) ? size - 32 : sizeof(replyData);
+                memcpy(replyData, e + 32, replyDataLen);
                 got = true;
                 off += size;
                 break;
@@ -348,6 +365,8 @@ static int connectDisplay (void) {
 // lx_Display
 // ---------------------------------------------------------------------------
 
+static bool renderOpen (void);
+
 static void sendFullscreen (bool on) {
     // ClientMessage _NET_WM_STATE to the root window (EWMH)
     Req r;
@@ -424,6 +443,7 @@ static int xOpen (const char* title, int w, int h, bool fs) {
     uint8_t reply[32];
     begin(&r, 43, 0);                                       // GetInputFocus: a round trip
     if (send(&r) != 0 || !awaitReply(reply)) return -1;
+    renderOpen();
     return 0;
 }
 
@@ -468,9 +488,160 @@ static void putRows (int y0, int rows) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// RENDER
+// ---------------------------------------------------------------------------
+
+static void renderBegin (Req* r, uint8_t minor) {
+    begin(r, renderOp, minor);
+}
+
+// The PICTFORMAT of visual, from a QueryPictFormats reply; 0 if absent.
+static uint32_t formatOfVisual (uint32_t visual, const uint8_t reply[32]) {
+    uint32_t formats = u32at(reply + 8), screens = u32at(reply + 12);
+    size_t off = (size_t)formats * 28;
+    for (uint32_t s = 0; s < screens && off + 8 <= replyDataLen; s++) {
+        uint32_t depths = u32at(replyData + off);
+        off += 8;
+        for (uint32_t d = 0; d < depths && off + 8 <= replyDataLen; d++) {
+            uint16_t visuals = u16at(replyData + off + 2);
+            off += 8;
+            for (uint16_t v = 0; v < visuals && off + 8 <= replyDataLen; v++, off += 8) {
+                if (u32at(replyData + off) == visual) return u32at(replyData + off + 4);
+            }
+        }
+    }
+    return 0;
+}
+
+static void setTransform (int s) {
+    // Destination pixels map to source pixels by 1/s (16.16 fixed point).
+    Req r;
+    renderBegin(&r, 28);                                    // SetPictureTransform
+    put32(&r, srcPicture);
+    int32_t q = (int32_t)((65536 + s / 2) / s);
+    int32_t m[9] = { q, 0, 0, 0, q, 0, 0, 0, 65536 };
+    for (int i = 0; i < 9; i++) put32(&r, (uint32_t)m[i]);
+    send(&r);
+    transformScale = s;
+}
+
+static bool renderOpen (void) {
+    if (getenv("W4N_X11_NORENDER")) return false;
+    if (maxRequestBytes < 24 + 160 * 160 * 4) return false;
+    Req r;
+    uint8_t reply[32];
+    begin(&r, 98, 0);                                       // QueryExtension
+    put16(&r, 6);
+    put16(&r, 0);
+    putBytes(&r, "RENDER", 6);
+    if (send(&r) != 0 || !awaitReply(reply) || !reply[8]) return false;
+    renderOp = reply[9];
+
+    renderBegin(&r, 0);                                     // QueryVersion 0.11
+    put32(&r, 0);
+    put32(&r, 11);
+    if (send(&r) != 0 || !awaitReply(reply)) goto fail;
+    renderBegin(&r, 1);                                     // QueryPictFormats
+    if (send(&r) != 0 || !awaitReply(reply)) goto fail;
+    uint32_t format = formatOfVisual(rootVisual, reply);
+    if (!format) goto fail;
+
+    source = malloc(160 * 160 * 4);
+    if (!source) goto fail;
+    uint32_t before = errors;
+    srcPixmap = newId();
+    begin(&r, 53, rootDepth);                               // CreatePixmap
+    put32(&r, srcPixmap);
+    put32(&r, window);
+    put16(&r, 160);
+    put16(&r, 160);
+    send(&r);
+    srcPicture = newId();
+    renderBegin(&r, 4);                                     // CreatePicture
+    put32(&r, srcPicture);
+    put32(&r, srcPixmap);
+    put32(&r, format);
+    put32(&r, 0);
+    send(&r);
+    winPicture = newId();
+    renderBegin(&r, 4);
+    put32(&r, winPicture);
+    put32(&r, window);
+    put32(&r, format);
+    put32(&r, 0);
+    send(&r);
+    renderBegin(&r, 30);                                    // SetPictureFilter "nearest"
+    put32(&r, srcPicture);
+    put16(&r, 7);
+    put16(&r, 0);
+    putBytes(&r, "nearest", 7);
+    send(&r);
+    setTransform(1);
+    begin(&r, 43, 0);                                       // GetInputFocus: a round trip for errors
+    if (send(&r) != 0 || !awaitReply(reply) || errors != before) goto fail;
+    return true;
+
+fail:
+    fprintf(stderr, "x11: RENDER unavailable, scaling on the CPU\n");
+    renderOp = 0;
+    free(source);
+    source = NULL;
+    return false;
+}
+
+// One frame: the 160x160 picture into the pixmap, then one Composite scales it
+// into the window (borders are the window's black background).
+static void renderPresent (void) {
+    if (!lx_renderSource(source, width, height, redrawAll, &view)) return;
+    Req r;
+    if (redrawAll) {
+        begin(&r, 61, 0);                                   // ClearArea: the whole window, no Expose
+        put32(&r, window);
+        put32(&r, 0);
+        put32(&r, 0);
+        send(&r);
+        redrawAll = false;
+    }
+    if (view.scale != transformScale) setTransform(view.scale);
+    uint8_t head[24];
+    uint32_t words = 6 + 160 * 160;
+    head[0] = 72;                                           // PutImage, ZPixmap, big request not needed
+    head[1] = 2;
+    uint16_t w16 = (uint16_t)words;
+    memcpy(head + 2, &w16, 2);
+    memcpy(head + 4, &srcPixmap, 4);
+    memcpy(head + 8, &gc, 4);
+    uint16_t v[4] = { 160, 160, 0, 0 };
+    memcpy(head + 12, v, 8);
+    head[20] = 0;
+    head[21] = rootDepth;
+    head[22] = head[23] = 0;
+    sequence++;
+    if (lx_writeAll(sock, head, 24) != 0 || lx_writeAll(sock, source, 160 * 160 * 4) != 0) {
+        lx_quit = true;
+        return;
+    }
+    renderBegin(&r, 8);                                     // Composite, op Src
+    r.data[r.len++] = 1;
+    r.data[r.len++] = 0; r.data[r.len++] = 0; r.data[r.len++] = 0;
+    put32(&r, srcPicture);
+    put32(&r, 0);
+    put32(&r, winPicture);
+    put16(&r, 0); put16(&r, 0);                             // src
+    put16(&r, 0); put16(&r, 0);                             // mask
+    put16(&r, (uint16_t)(int16_t)view.x); put16(&r, (uint16_t)(int16_t)view.y);
+    put16(&r, (uint16_t)(160 * view.scale)); put16(&r, (uint16_t)(160 * view.scale));
+    send(&r);
+}
+
 static void xPresent (void) {
     if (lx_quit || !pixels) return;
-    if (!w4n_playerRender(next, width, height, width, redrawAll)) return;
+    if (renderOp) {
+        renderPresent();
+        return;
+    }
+    if (!lx_render(next, width, height, width, redrawAll)) return;
     // Send only the runs of rows that changed.
     size_t rowBytes = (size_t)width * 4;
     int start = -1;
@@ -501,7 +672,8 @@ static void xClose (void) {
     sock = -1;
     free(pixels);
     free(next);
-    pixels = next = NULL;
+    free(source);
+    pixels = next = source = NULL;
 }
 
 static void xSetTitle (const char* title) {
