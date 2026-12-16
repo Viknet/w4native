@@ -9,6 +9,8 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <dirent.h>
+#include <math.h>
+#include <stdatomic.h>
 #include <mach-o/dyld.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -299,11 +301,30 @@ static uint64_t nowNs (void) {
 }
 
 @interface W4App : NSObject <NSApplicationDelegate, NSWindowDelegate>
+- (void)queueRefresh:(double)period;
 @end
+
+// Frames follow the display's refresh: the view's CADisplayLink on macOS 14+
+// (it follows the window between screens), else a CVDisplayLink, whose
+// callbacks come on its own thread and are passed to the main thread.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static CVReturn displayLinkCallback (CVDisplayLinkRef link, const CVTimeStamp* now, const CVTimeStamp* out,
+                                     CVOptionFlags flagsIn, CVOptionFlags* flagsOut, void* user) {
+    (void)link; (void)now; (void)flagsIn; (void)flagsOut;
+    double period = out->videoTimeScale > 0 ? (double)out->videoRefreshPeriod / out->videoTimeScale : 0;
+    [(__bridge W4App*)user queueRefresh:period];
+    return kCVReturnSuccess;
+}
+#pragma clang diagnostic pop
 
 @implementation W4App {
     W4View* view;
-    uint64_t next;
+    uint64_t next;                       // when the next frame is due (frames by time)
+    uint64_t lastRefresh;                // when the display link last fired
+    id displayLink;                      // CADisplayLink (macOS 14+)
+    CVDisplayLinkRef cvLink;             // older macOS
+    atomic_bool refreshQueued;
 }
 
 - (void)start:(const w4n_PlayerOptions*)o {
@@ -326,23 +347,85 @@ static uint64_t nowNs (void) {
     if (o->fullscreen) [window toggleFullScreen:nil];
     if (!o->mute) startAudio();
 
-    next = nowNs();
-    NSTimer* t = [NSTimer timerWithTimeInterval:1.0 / 240 target:self selector:@selector(tick) userInfo:nil repeats:YES];
-    t.tolerance = 0.0005;
+    next = lastRefresh = nowNs();
+    if (@available(macOS 14.0, *)) {
+        CADisplayLink* link = [view displayLinkWithTarget:self selector:@selector(displayLinkFired:)];
+        link.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 60);
+        [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        displayLink = link;
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        if (CVDisplayLinkCreateWithActiveCGDisplays(&cvLink) == kCVReturnSuccess) {
+            CVDisplayLinkSetOutputCallback(cvLink, displayLinkCallback, (__bridge void*)self);
+            [self windowDidChangeScreen:nil];
+            CVDisplayLinkStart(cvLink);
+        }
+#pragma clang diagnostic pop
+    }
+    // The display link pauses while the window is hidden; the cart (and its
+    // sound, which would otherwise hold its last note) then runs on this timer.
+    NSTimer* t = [NSTimer timerWithTimeInterval:1.0 / 60 target:self selector:@selector(watchdog) userInfo:nil repeats:YES];
+    t.tolerance = 0.002;
     [[NSRunLoop mainRunLoop] addTimer:t forMode:NSRunLoopCommonModes];
 }
 
-// Fixed 60 Hz timestep: catch up at most 2 frames, then resync.
-- (void)tick {
-    uint64_t now = nowNs();
-    if (now < next) return;
-    pollPads();
+- (void)displayLinkFired:(CADisplayLink*)link API_AVAILABLE(macos(14.0)) {
+    [self refresh:link.targetTimestamp - link.timestamp];
+}
+
+// From the CVDisplayLink thread: at most one refresh waits for the main thread.
+- (void)queueRefresh:(double)period {
+    if (atomic_exchange(&refreshQueued, true)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        atomic_store(&refreshQueued, false);
+        [self refresh:period];
+    });
+}
+
+// Frames by time: catch up at most 2, then resync.
+- (void)stepUntil:(uint64_t)now {
     for (int steps = 0; now >= next && steps < 2; steps++) {
         w4n_playerFrame();
         next += W4N_FRAME_NS;
     }
     if (now >= next) next = now + W4N_FRAME_NS;
+}
+
+// One display refresh (period: seconds between refreshes, 0 if unknown).
+- (void)refresh:(double)period {
+    uint64_t now = nowNs();
+    lastRefresh = now;
+    pollPads();
+    const double frame = 1.0 / 60;
+    if (period > 0 && fabs(period - frame) <= frame * 0.005) {
+        // A 60 Hz display: one frame per refresh, so motion is even; the
+        // game's speed follows the display (within 0.5%).
+        w4n_playerFrame();
+        next = now + W4N_FRAME_NS;
+    } else {
+        // Other rates (120 Hz, 144 Hz...): frames that are due by the middle of
+        // this refresh, so timing jitter doesn't move a frame to the next one.
+        [self stepUntil:now + (uint64_t)(period > 0 ? period * 0.5e9 : 0)];
+    }
     if (!window.miniaturized && window.occlusionState & NSWindowOcclusionStateVisible) [view present:NO];
+}
+
+- (void)watchdog {
+    uint64_t now = nowNs();
+    if (now - lastRefresh < 4 * W4N_FRAME_NS) return;     // the display link is running
+    pollPads();
+    [self stepUntil:now];
+}
+
+- (void)windowDidChangeScreen:(NSNotification*)n {
+    (void)n;
+    if (!cvLink) return;
+    NSNumber* display = window.screen.deviceDescription[@"NSScreenNumber"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (display) CVDisplayLinkSetCurrentCGDisplay(cvLink, display.unsignedIntValue);
+#pragma clang diagnostic pop
 }
 
 - (void)windowDidResize:(NSNotification*)n { [view present:YES]; }
@@ -364,6 +447,15 @@ static uint64_t nowNs (void) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app { return YES; }
 
 - (void)applicationWillTerminate:(NSNotification*)n {
+    if (@available(macOS 14.0, *)) [(CADisplayLink*)displayLink invalidate];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    if (cvLink) {
+        CVDisplayLinkStop(cvLink);
+        CVDisplayLinkRelease(cvLink);
+        cvLink = NULL;
+    }
+#pragma clang diagnostic pop
     if (audioQueue) AudioQueueDispose(audioQueue, true);
     w4n_playerStop();
 }

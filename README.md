@@ -49,7 +49,7 @@ Without a cart, w4native opens its **cart browser**: folders and `.wasm` files, 
   - A palette file holds exactly four `RRGGBB` lines; line 1 becomes WASM-4 colour 1.
   - `--palette NAME` (a file name without `.hex`) picks one at start.
   - A palette changes only what's displayed: the cart, its saves and savestates are untouched.
-- **Pacing:** a 60 Hz timer drives the game; the picture is shown when the display is ready for it.
+- **Pacing:** the game runs at 60 frames per second. On Linux a timer drives it and the picture is shown when the display is ready for it; on macOS frames follow the display's refresh (on a 60 Hz display, exactly one game frame per refresh), with a timer only while the window is hidden.
 - **Linux environment variables:** `W4N_VIDEO=wayland|x11` and `W4N_AUDIO=pulse|alsa|none` pick the backend (default: Wayland, then X11; PulseAudio protocol, then ALSA); `W4N_DEBUG=1` logs what was chosen; `W4N_STATS=1` prints frame timings (cart, render, hand-off) every 5 seconds; `W4N_X11_NORENDER=1` makes X11 scale on the CPU instead of in the X server. On GNOME, which only draws window frames for programs using libdecor, the window has no title bar; F11 and the keys work as usual.
 
 ## Downloads

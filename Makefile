@@ -43,7 +43,7 @@ BASE_CFLAGS := $(ARCH_FLAGS) -std=gnu11 $(OPT) $(FP_FLAGS) -ffunction-sections -
 LDFLAGS     := $(ARCH_FLAGS) -Wl,-dead_strip
 PLAYER_SRC  := $(PLAYER_COMMON_SRC)
 PLAYER_OBJC := src/macos/main.m
-PLAYER_LIBS := -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework GameController
+PLAYER_LIBS := -framework Cocoa -framework QuartzCore -framework CoreVideo -framework AudioToolbox -framework GameController
 LIBC_SRC    :=
 LIBGCC      :=
 else
