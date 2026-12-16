@@ -37,6 +37,7 @@ static int  pendingW, pendingH;
 static int  scale = 1;                  // buffer scale (whole; without fractional scaling)
 static uint32_t fractionalScale;        // preferred scale in 120ths, 0 = not known
 static bool configured, fullscreen, pendingFullscreen, needRedraw;
+static bool presentWanted;              // a frame waits for the frame callback or a free buffer
 
 typedef struct {
     uint32_t id;
@@ -432,14 +433,23 @@ static int wlFd (void) {
 
 static void wlPresent (void) {
     if (!configured || lx_quit) return;
-    if (frameCb && !needRedraw) return;                    // the last frame is not shown yet (or hidden)
+    // A frame that can't go now goes as soon as the compositor is ready (see
+    // wlDispatch), not at the next game frame: that could halve the rate.
+    if (frameCb && !needRedraw) {                           // the last frame is not shown yet (or hidden)
+        presentWanted = true;
+        return;
+    }
     // Fractional: buffer pixels = output pixels (rounded as the protocol says),
     // the viewport maps them onto the logical size. Else a whole buffer scale.
     bool frac = fractional();
     int bw = frac ? (int)(((uint64_t)width * fractionalScale + 60) / 120) : width * scale;
     int bh = frac ? (int)(((uint64_t)height * fractionalScale + 60) / 120) : height * scale;
     Buffer* b = freeBuffer(bw, bh);
-    if (!b) return;
+    if (!b) {
+        presentWanted = true;
+        return;
+    }
+    presentWanted = false;
     uint32_t* pixels = (uint32_t*)(poolMem + b->offset);
     // Each render draws the whole picture, so it doesn't matter which buffer
     // was shown last; borders are drawn once per buffer. Unchanged pictures
@@ -487,6 +497,11 @@ static void wlSetTitle (const char* title) {
     if (toplevel) request(toplevel, 2, "s", title);         // set_title
 }
 
+static void wlDispatch (void) {
+    dispatch();
+    if (presentWanted && !frameCb && !lx_quit) wlPresent();
+}
+
 const lx_Display lx_wayland = {
-    "wayland", wlOpen, wlFd, dispatch, flush, wlPresent, wlSetFullscreen, wlIsFullscreen, wlSetTitle, wlClose,
+    "wayland", wlOpen, wlFd, wlDispatch, flush, wlPresent, wlSetFullscreen, wlIsFullscreen, wlSetTitle, wlClose,
 };

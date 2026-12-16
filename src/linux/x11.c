@@ -2,7 +2,9 @@
 // Minimal X11 client: the core protocol over the local socket, without Xlib
 // or xcb. MIT-MAGIC-COOKIE-1 from $XAUTHORITY, one window, PutImage of the
 // rows that changed, keyboard (evdev key codes + 8), pointer, fullscreen via
-// _NET_WM_STATE, close via WM_DELETE_WINDOW.
+// _NET_WM_STATE, close via WM_DELETE_WINDOW. With RENDER the server scales the
+// picture; with Present as well, frames are shown at the display's vertical
+// blank (no tearing, also on X servers without a compositor).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +41,22 @@ static uint32_t srcPixmap, srcPicture, winPicture;
 static uint32_t* source;                // the 160x160 picture
 static int      transformScale;         // scale the source transform is set for
 static w4n_View view;
+static uint32_t pictFormat;             // the window's PICTFORMAT
+
+// Present: each frame goes into a window-sized back pixmap (RENDER scales it
+// there), then PresentPixmap shows it at the next vertical blank. The next
+// frame waits for CompleteNotify; a pixmap is reused after its IdleNotify.
+typedef struct {
+    uint32_t pixmap, picture;
+    bool     busy, borders;
+} Back;
+static uint8_t  presentOp;              // Present's major opcode, 0 = not used
+static Back     backs[2];
+static int      backW, backH;
+static uint32_t presentSerial;
+static bool     presentPending;         // shown frame not completed yet
+static bool     presentWanted;          // a new frame waits for that (or a free pixmap)
+static uint64_t presentSince;
 
 // ---------------------------------------------------------------------------
 // Sending
@@ -161,6 +179,17 @@ static void handleEvent (const uint8_t* e, const uint8_t* following, size_t foll
             }
             break;
         }
+        case 35:                                            // GenericEvent
+            if (presentOp && e[1] == presentOp) {
+                uint16_t type = u16at(e + 8);
+                if (type == 1) presentPending = false;     // PresentCompleteNotify
+                if (type == 2) {                            // PresentIdleNotify
+                    for (int i = 0; i < 2; i++) {
+                        if (backs[i].pixmap == u32at(e + 24)) backs[i].busy = false;
+                    }
+                }
+            }
+            break;
         case 33:                                            // ClientMessage
             if (u32at(e + 8) == atomProtocols && u32at(e + 12) == atomDelete) lx_quit = true;
             break;
@@ -366,6 +395,8 @@ static int connectDisplay (void) {
 // ---------------------------------------------------------------------------
 
 static bool renderOpen (void);
+static void presentOpen (void);
+static void presentFrame (void);
 
 static void sendFullscreen (bool on) {
     // ClientMessage _NET_WM_STATE to the root window (EWMH)
@@ -443,7 +474,7 @@ static int xOpen (const char* title, int w, int h, bool fs) {
     uint8_t reply[32];
     begin(&r, 43, 0);                                       // GetInputFocus: a round trip
     if (send(&r) != 0 || !awaitReply(reply)) return -1;
-    renderOpen();
+    if (renderOpen()) presentOpen();
     return 0;
 }
 
@@ -454,6 +485,7 @@ static int xFd (void) {
 static void xDispatch (void) {
     readMore();
     process(false, NULL);
+    if (presentWanted && !presentPending && !lx_quit) presentFrame();
 }
 
 static void xFlush (void) {
@@ -546,6 +578,7 @@ static bool renderOpen (void) {
     if (send(&r) != 0 || !awaitReply(reply)) goto fail;
     uint32_t format = formatOfVisual(rootVisual, reply);
     if (!format) goto fail;
+    pictFormat = format;
 
     source = malloc(160 * 160 * 4);
     if (!source) goto fail;
@@ -590,23 +623,79 @@ fail:
     return false;
 }
 
-// One frame: the 160x160 picture into the pixmap, then one Composite scales it
-// into the window (borders are the window's black background).
-static void renderPresent (void) {
-    if (!lx_renderSource(source, width, height, redrawAll, &view)) return;
+static void presentOpen (void) {
+    if (getenv("W4N_X11_NOPRESENT")) return;
     Req r;
-    if (redrawAll) {
-        begin(&r, 61, 0);                                   // ClearArea: the whole window, no Expose
+    uint8_t reply[32];
+    begin(&r, 98, 0);                                       // QueryExtension
+    put16(&r, 7);
+    put16(&r, 0);
+    putBytes(&r, "Present", 7);
+    if (send(&r) != 0 || !awaitReply(reply) || !reply[8]) return;
+    presentOp = reply[9];
+    uint32_t before = errors;
+    begin(&r, presentOp, 0);                                // PresentQueryVersion 1.2
+    put32(&r, 1);
+    put32(&r, 2);
+    if (send(&r) != 0 || !awaitReply(reply)) goto fail;
+    begin(&r, presentOp, 3);                                // PresentSelectInput
+    put32(&r, newId());
+    put32(&r, window);
+    put32(&r, 2 | 4);                                       // CompleteNotify, IdleNotify
+    send(&r);
+    begin(&r, 43, 0);                                       // GetInputFocus: a round trip for errors
+    if (send(&r) != 0 || !awaitReply(reply) || errors != before) goto fail;
+    return;
+fail:
+    fprintf(stderr, "x11: Present unavailable, drawing to the window directly\n");
+    presentOp = 0;
+}
+
+static void freeBacks (void) {
+    Req r;
+    for (int i = 0; i < 2; i++) {
+        if (!backs[i].pixmap) continue;
+        begin(&r, renderOp, 7);                             // RenderFreePicture
+        put32(&r, backs[i].picture);
+        send(&r);
+        begin(&r, 54, 0);                                   // FreePixmap (the server keeps it while shown)
+        put32(&r, backs[i].pixmap);
+        send(&r);
+        memset(&backs[i], 0, sizeof(backs[i]));
+    }
+    backW = backH = 0;
+}
+
+static void ensureBacks (void) {
+    if (backW == width && backH == height) return;
+    freeBacks();
+    Req r;
+    for (int i = 0; i < 2; i++) {
+        backs[i].pixmap = newId();
+        begin(&r, 53, rootDepth);                           // CreatePixmap
+        put32(&r, backs[i].pixmap);
         put32(&r, window);
-        put32(&r, 0);
+        put16(&r, (uint16_t)width);
+        put16(&r, (uint16_t)height);
+        send(&r);
+        backs[i].picture = newId();
+        begin(&r, renderOp, 4);                             // CreatePicture
+        put32(&r, backs[i].picture);
+        put32(&r, backs[i].pixmap);
+        put32(&r, pictFormat);
         put32(&r, 0);
         send(&r);
-        redrawAll = false;
     }
+    backW = width;
+    backH = height;
+}
+
+// The 160x160 picture into the source pixmap (with the transform for scale).
+static bool uploadSource (void) {
     if (view.scale != transformScale) setTransform(view.scale);
     uint8_t head[24];
     uint32_t words = 6 + 160 * 160;
-    head[0] = 72;                                           // PutImage, ZPixmap, big request not needed
+    head[0] = 72;                                           // PutImage, ZPixmap
     head[1] = 2;
     uint16_t w16 = (uint16_t)words;
     memcpy(head + 2, &w16, 2);
@@ -620,19 +709,98 @@ static void renderPresent (void) {
     sequence++;
     if (lx_writeAll(sock, head, 24) != 0 || lx_writeAll(sock, source, 160 * 160 * 4) != 0) {
         lx_quit = true;
-        return;
+        return false;
     }
+    return true;
+}
+
+// Composite the source, scaled, onto picture at the view.
+static void compositeTo (uint32_t picture) {
+    Req r;
     renderBegin(&r, 8);                                     // Composite, op Src
     r.data[r.len++] = 1;
     r.data[r.len++] = 0; r.data[r.len++] = 0; r.data[r.len++] = 0;
     put32(&r, srcPicture);
     put32(&r, 0);
-    put32(&r, winPicture);
+    put32(&r, picture);
     put16(&r, 0); put16(&r, 0);                             // src
     put16(&r, 0); put16(&r, 0);                             // mask
     put16(&r, (uint16_t)(int16_t)view.x); put16(&r, (uint16_t)(int16_t)view.y);
     put16(&r, (uint16_t)(160 * view.scale)); put16(&r, (uint16_t)(160 * view.scale));
     send(&r);
+}
+
+// One frame with Present: into a free back pixmap, shown at the next vblank.
+static void presentFrame (void) {
+    // A frame that can't go now goes as soon as the server is ready (see
+    // xDispatch), not at the next game frame: that could halve the rate.
+    if (presentPending) {
+        // Normally CompleteNotify comes within a refresh; don't wait forever.
+        if (w4sys_nanotime() - presentSince < 100000000u) {
+            presentWanted = true;
+            return;
+        }
+        presentPending = false;
+    }
+    ensureBacks();
+    Back* b = !backs[0].busy ? &backs[0] : !backs[1].busy ? &backs[1] : NULL;
+    if (!b) {
+        presentWanted = true;
+        return;
+    }
+    presentWanted = false;
+    if (!lx_renderSource(source, width, height, redrawAll || !b->borders, &view)) return;
+    Req r;
+    if (!b->borders) {
+        begin(&r, 70, 0);                                   // PolyFillRectangle: black (GC default)
+        put32(&r, b->pixmap);
+        put32(&r, gc);
+        put16(&r, 0); put16(&r, 0);
+        put16(&r, (uint16_t)width); put16(&r, (uint16_t)height);
+        send(&r);
+        b->borders = true;
+    }
+    if (!uploadSource()) return;
+    compositeTo(b->picture);
+    begin(&r, presentOp, 1);                                // PresentPixmap
+    put32(&r, window);
+    put32(&r, b->pixmap);
+    put32(&r, ++presentSerial);
+    put32(&r, 0);                                           // valid: all
+    put32(&r, 0);                                           // update: all
+    put16(&r, 0); put16(&r, 0);                             // offset
+    put32(&r, 0);                                           // any CRTC
+    put32(&r, 0);                                           // no wait fence
+    put32(&r, 0);                                           // no idle fence
+    put32(&r, 0);                                           // options: none (wait for vblank)
+    put32(&r, 0);
+    for (int i = 0; i < 6; i++) put32(&r, 0);               // target_msc, divisor, remainder: next
+    send(&r);
+    b->busy = true;
+    presentPending = true;
+    presentSince = w4sys_nanotime();
+    redrawAll = false;
+}
+
+// One frame: the 160x160 picture into the pixmap, then one Composite scales it
+// into the window (borders are the window's black background).
+static void renderPresent (void) {
+    if (presentOp) {
+        presentFrame();
+        return;
+    }
+    if (!lx_renderSource(source, width, height, redrawAll, &view)) return;
+    Req r;
+    if (redrawAll) {
+        begin(&r, 61, 0);                                   // ClearArea: the whole window, no Expose
+        put32(&r, window);
+        put32(&r, 0);
+        put32(&r, 0);
+        send(&r);
+        redrawAll = false;
+    }
+    if (!uploadSource()) return;
+    compositeTo(winPicture);
 }
 
 static void xPresent (void) {
