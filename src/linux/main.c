@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "linux.h"
+#include "../common/hashrun.h"
 
 bool lx_quit;
 
@@ -134,6 +135,18 @@ static bool stats;
 static struct { uint32_t n; uint64_t sum, max; } st[STAT_N];
 static uint64_t renderNs;                // render time inside the current present
 static int renderW, renderH;
+// Pacing: game frames each drawn picture advanced (1 is smooth), the longest
+// gap between drawn pictures.
+static uint32_t framesSinceDraw, advanced[4];
+static uint64_t lastDraw, longestGap;
+
+static void statDrawn (void) {
+    uint64_t now = w4sys_nanotime();
+    advanced[framesSinceDraw < 3 ? framesSinceDraw : 3]++;
+    framesSinceDraw = 0;
+    if (lastDraw && now - lastDraw > longestGap) longestGap = now - lastDraw;
+    lastDraw = now;
+}
 
 static void statAdd (int k, uint64_t ns) {
     st[k].n++;
@@ -149,8 +162,36 @@ static void statPrint (const char* display) {
         fprintf(stderr, "  %s %u x avg %.3f max %.3f ms", names[k], st[k].n,
                 (double)st[k].sum / st[k].n / 1e6, (double)st[k].max / 1e6);
     }
-    fprintf(stderr, "\n");
+    fprintf(stderr, "  | advanced 0:%u 1:%u 2:%u 3+:%u, longest gap %.1f ms\n",
+            advanced[0], advanced[1], advanced[2], advanced[3], (double)longestGap / 1e6);
     memset(st, 0, sizeof(st));
+    memset(advanced, 0, sizeof(advanced));
+    longestGap = 0;
+}
+
+// --- W4N_INPUT=FILE: an input script (the golden tests' format) drives the
+// gamepads and mouse, frame by frame from the start (for testing) --------------
+static w4n_Script script;
+static size_t scriptNext;
+static long scriptFrame;
+
+static void scriptOpen (const char* path) {
+    if (!path) return;
+    static char text[1 << 16];
+    long n = lx_readFile(path, text, sizeof(text) - 1);
+    if (n < 0 || w4n_scriptParse(text, (size_t)n, &script) != 0) {
+        fprintf(stderr, "w4native: can't use input script %s\n", path);
+        memset(&script, 0, sizeof(script));
+    }
+}
+
+static void scriptStep (void) {
+    for (; scriptNext < script.count && script.events[scriptNext].frame <= scriptFrame; scriptNext++) {
+        const w4n_InputEvent* e = &script.events[scriptNext];
+        if (e->kind < 4) w4n_playerSetPad(e->kind, (uint8_t)e->a);
+        else w4n_playerSetPointer(e->a, e->b, (uint8_t)e->c);
+    }
+    scriptFrame++;
 }
 
 bool lx_renderSource (uint32_t* pixels, int width, int height, bool force, w4n_View* view) {
@@ -159,6 +200,7 @@ bool lx_renderSource (uint32_t* pixels, int width, int height, bool force, w4n_V
     if (stats && drawn) {
         renderNs = w4sys_nanotime() - t0;
         statAdd(STAT_RENDER, renderNs);
+        statDrawn();
         renderW = width;
         renderH = height;
     }
@@ -171,6 +213,7 @@ bool lx_renderPicture (uint32_t* pixels, int width, int height, int stride, bool
     if (stats && drawn) {
         renderNs = w4sys_nanotime() - t0;
         statAdd(STAT_RENDER, renderNs);
+        statDrawn();
         renderW = width;
         renderH = height;
     }
@@ -184,6 +227,7 @@ bool lx_render (uint32_t* pixels, int width, int height, int stride, bool force)
     if (drawn) {
         renderNs = w4sys_nanotime() - t0;
         statAdd(STAT_RENDER, renderNs);
+        statDrawn();
         renderW = width;
         renderH = height;
     }
@@ -251,6 +295,7 @@ int main (int argc, char** argv) {
     }
 
     stats = getenv("W4N_STATS") != NULL;
+    scriptOpen(getenv("W4N_INPUT"));
     uint64_t next = w4sys_nanotime();
     uint64_t lastFrame = next;
     while (!lx_quit) {
@@ -282,7 +327,9 @@ int main (int argc, char** argv) {
             // Fixed 60 Hz timestep: catch up at most 2 frames, then resync.
             for (int steps = 0; now >= next && steps < 2; steps++) {
                 uint64_t t0 = stats ? w4sys_nanotime() : 0;
+                scriptStep();
                 w4n_playerFrame();
+                framesSinceDraw++;
                 if (stats) statAdd(STAT_CART, w4sys_nanotime() - t0);
                 next += W4N_FRAME_NS;
             }
