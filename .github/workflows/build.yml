@@ -157,15 +157,14 @@ jobs:
       - name: Package
         run: |
           V=$(sed -n 's/^VERSION *:= *//p' Makefile)
-          mkdir -p dist
           for arch in x86_64 arm64; do
             a=$([ $arch = arm64 ] && echo aarch64 || echo $arch)
             D=w4native-$V-windows-$arch
-            mkdir -p "$D/palettes"
+            mkdir -p "dist/$arch" "$D/palettes"
             cp build/$a/w4native.exe "$D/"
             cp palettes/*.hex palettes/CREDITS.md "$D/palettes/"
             cp README.md LICENSE THIRD_PARTY_NOTICES.md "$D/"
-            7z a -tzip -mx=9 "dist/$D.zip" "$D" >/dev/null
+            7z a -tzip -mx=9 "dist/$arch/$D.zip" "$D" >/dev/null
           done
           # The arm64 test runs on an arm64 runner (below).
           mkdir -p arm64-test
@@ -173,8 +172,14 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
-          path: dist/*
+          name: windows-x86_64
+          path: dist/x86_64/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-arm64
+          path: dist/arm64/*
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
@@ -269,7 +274,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
-          pattern: '{linux-*,macos-*,uefi-*,windows}'
+          pattern: '{linux-*,macos-*,uefi-*,windows-x86_64,windows-arm64}'
           merge-multiple: true
 
       - name: Checksums
