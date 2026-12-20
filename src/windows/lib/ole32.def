@@ -1,0 +1,7 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from ole32.dll (an import library is made with llvm-dlltool).
+LIBRARY ole32.dll
+EXPORTS
+CoCreateInstance
+CoInitializeEx
+CoUninitialize

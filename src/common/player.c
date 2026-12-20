@@ -171,8 +171,23 @@ static bool endsWith (const char* s, const char* suffix) {
     return n > m && compareNames(s + n - m, suffix) == 0;
 }
 
+// Windows: paths use '/' (the platform layer converts), drives' roots are
+// "C:/", and above them "/" lists the drives (the host's listDir("/") gives
+// "C:", "D:"... as folders).
+#ifdef _WIN32
+static bool isDrive (const char* s) {
+    return ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && !s[2];
+}
+#endif
+
 static void joinPath (char* out, size_t size, const char* dir, const char* name) {
     size_t n = strlen(dir);
+#ifdef _WIN32
+    if (!strcmp(dir, "/") && isDrive(name)) {
+        snprintf(out, size, "%s/", name);
+        return;
+    }
+#endif
     snprintf(out, size, "%.*s%s%.*s", 3800, dir, n && dir[n - 1] == '/' ? "" : "/", 255, name);
 }
 
@@ -180,6 +195,13 @@ static void joinPath (char* out, size_t size, const char* dir, const char* name)
 static void parentPath (char* dir, char* name, size_t nameSize) {
     size_t n = strlen(dir);
     while (n > 1 && dir[n - 1] == '/') dir[--n] = 0;
+#ifdef _WIN32
+    if (isDrive(dir)) {                  // a drive's root: its parent is the list of drives
+        if (name) snprintf(name, nameSize, "%s", dir);
+        strcpy(dir, "/");
+        return;
+    }
+#endif
     char* slash = strrchr(dir, '/');
     if (!slash) {
         if (name) snprintf(name, nameSize, "%s", dir);
@@ -188,6 +210,9 @@ static void parentPath (char* dir, char* name, size_t nameSize) {
     }
     if (name) snprintf(name, nameSize, "%s", slash + 1);
     if (slash == dir) dir[1] = 0;
+#ifdef _WIN32
+    else if (slash == dir + 2 && dir[1] == ':') dir[3] = 0;    // "C:/x": "C:/"
+#endif
     else *slash = 0;
 }
 
@@ -798,6 +823,12 @@ static void openBrowser (const char* dir, const char* focus) {
             start[0] = 0;                // started from a file manager: home is a better place
         }
         if (!start[0] && getenv("HOME")) snprintf(start, sizeof(start), "%s", getenv("HOME"));
+#ifdef _WIN32
+        if (!start[0] && getenv("USERPROFILE")) {
+            snprintf(start, sizeof(start), "%s", getenv("USERPROFILE"));
+            for (char* c = start; *c; c++) if (*c == '\\') *c = '/';
+        }
+#endif
         if (!start[0]) strcpy(start, "/");
     }
     if (!readFolder(start)) {
@@ -881,6 +912,10 @@ static void browseFrame (void) {
     uiRect(0, 0, W, 12, 4, 4);
     size_t n = strlen(p.dir);
     char line[300];
+#ifdef _WIN32
+    if (!strcmp(p.dir, "/")) snprintf(line, sizeof(line), "Drives");
+    else
+#endif
     if (n <= COLS - 1) snprintf(line, sizeof(line), "%s", p.dir);
     else snprintf(line, sizeof(line), "<%s", p.dir + n - (COLS - 2));   // the end of a long path
     uiText(line, 4, 2, 1);

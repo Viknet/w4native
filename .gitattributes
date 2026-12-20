@@ -1,1 +1,5 @@
+# LF everywhere, also in Windows checkouts: the shell scripts and the Makefile need it.
+* text=auto eol=lf
 *.hex -text
+*.wasm binary
+*.rom binary

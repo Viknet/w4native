@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: ISC
-// Hooks between the freestanding libc and the W4.efi application.
+// Hooks between the freestanding libc and the W4.efi application (and, for
+// w4libc_setOutput, the Windows player: text with no console to go to).
 #pragma once
 #include <stddef.h>
 

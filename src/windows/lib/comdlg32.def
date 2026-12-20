@@ -1,0 +1,5 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from comdlg32.dll (an import library is made with llvm-dlltool).
+LIBRARY comdlg32.dll
+EXPORTS
+GetOpenFileNameW

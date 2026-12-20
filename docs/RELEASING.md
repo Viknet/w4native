@@ -7,6 +7,7 @@ every pull request:
 |---|---|---|
 | Linux x86_64 / arm64 | ubuntu-24.04 (gcc + make), checked to be fully static | `w4native-V-linux-ARCH.tar.gz` |
 | macOS universal | macos-15, arm64 + x86_64, macOS 11+, checked to link only system libraries | `w4native-V-macos-universal.zip` (ad-hoc signed `.app`) |
+| Windows x86_64 / arm64 | windows-2025 (clang + lld + make), both built there and checked to import only system DLLs (no C runtime); arm64 tested on windows-11-arm | `w4native-V-windows-ARCH.zip` (unsigned `w4native.exe`) |
 | UEFI x86-64 | ubuntu-24.04 (clang + lld), golden test in QEMU/KVM | `W4.efi`, `Launcher.efi`, `w4native-V-uefi-x86_64.zip` (stick folder) |
 
 The files are attached to each run as artifacts.

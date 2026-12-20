@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: ISC
 // Drives the desktop player's menus and cart browser without a window
-// (Linux): keys, a pad's menu button and mouse clicks go in through the
+// (Linux, Windows): keys, a pad's menu button and mouse clicks go in through the
 // player API, the window title and quitting are checked, and every screen is
 // saved as a PNG in the output folder.
 //
@@ -9,7 +9,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include "w4win.h"
+#define lx_listDir  wn_listDir
+#define lx_makeDirs wn_makeDirs
+#define lx_unixTime wn_unixTime
+#else
 #include "linux.h"
+#endif
 #include "player.h"
 #include "png.h"
 

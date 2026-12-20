@@ -1,0 +1,5 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from dwmapi.dll (an import library is made with llvm-dlltool).
+LIBRARY dwmapi.dll
+EXPORTS
+DwmGetCompositionTimingInfo

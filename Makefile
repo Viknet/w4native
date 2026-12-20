@@ -5,6 +5,8 @@
 #   make player          Linux: w4native, a static binary (Wayland/X11,
 #                        PulseAudio/PipeWire/ALSA, evdev gamepads), no libc needed
 #                        macOS: w4native.app, universal (arm64 + x86_64), macOS 11+
+#                        Windows: w4native.exe (Win32, WASAPI, XInput), no C runtime;
+#                        needs clang, lld and llvm-dlltool; run make from Git Bash
 #   make headless        w4native-headless (golden hashes, scripted runs)
 #   make test            golden-hash test with the headless runner
 #   make uefi            build/uefi/W4.efi player and Launcher.efi (needs clang and lld; any host)
@@ -16,13 +18,26 @@
 #   make clean
 #
 # Variables: CC (default cc), OPT (default -O2), BUILD (output directory),
-# TARGET (Linux: clang cross target, e.g. aarch64-linux-gnu), UEFI_CC (default clang).
+# TARGET (Linux: clang cross target, e.g. aarch64-linux-gnu; Windows: x86_64-windows or
+# aarch64-windows, also from Linux or macOS), UEFI_CC (default clang), DLLTOOL (default llvm-dlltool).
 
 .DEFAULT_GOAL := all
 CC      ?= cc
 OPT     ?= -O2
 VERSION := 0.6.0
 UNAME   := $(shell uname -s)
+
+# Windows: a TARGET such as aarch64-windows, or no TARGET in a Git Bash / MSYS2 shell.
+ifneq ($(findstring windows,$(TARGET)),)
+WINDOWS := 1
+else ifeq ($(TARGET),)
+ifneq ($(filter MINGW% MSYS% CYGWIN%,$(UNAME)),)
+WINDOWS := 1
+endif
+endif
+EXE           :=
+IMPLIBS       :=
+HEADLESS_LIBS :=
 
 # --- sources -----------------------------------------------------------------
 CORE_SRC   := src/core/runtime.c src/core/apu.c src/core/framebuffer.c src/core/util.c \
@@ -35,7 +50,40 @@ PLAYER_COMMON_SRC := src/common/player.c src/common/png.c
 # differently; the golden hashes come from powf.
 FP_FLAGS := -ffp-contract=off -fno-math-errno -fno-builtin-powf
 
-ifeq ($(UNAME),Darwin)
+ifdef WINDOWS
+# --- Windows: own libc over kernel32, no C runtime; clang + lld --------------
+ifeq ($(origin CC),default)
+CC := clang
+endif
+ifdef TARGET
+ARCH := $(firstword $(subst -, ,$(TARGET)))
+else ifeq ($(PROCESSOR_ARCHITECTURE),ARM64)
+ARCH := aarch64
+else
+ARCH := x86_64
+endif
+DLLTOOL     ?= llvm-dlltool
+WIN_TARGET  := --target=$(ARCH)-pc-windows-msvc
+BUILD       ?= build/windows-$(ARCH)
+EXE         := .exe
+BASE_CFLAGS := $(WIN_TARGET) -std=gnu11 $(OPT) $(FP_FLAGS) -fno-stack-protector -mno-stack-arg-probe \
+               -ffunction-sections -fdata-sections -nostdinc -Isrc/libc/include -Isrc/libc/win32/include
+# The whole stack (2 MiB) is committed at start, so no stack probes (__chkstk).
+LDFLAGS     := $(WIN_TARGET) -nostdlib -fuse-ld=lld -Wl,-nodefaultlib -Wl,-entry:__w4libc_start \
+               -Xlinker -stack:0x200000,0x200000 -Wl,-opt:ref -Wl,-debug:none -Wl,-subsystem:console
+PLAYER_SRC  := $(PLAYER_COMMON_SRC) $(wildcard src/windows/*.c)
+PLAYER_OBJC :=
+# The player is a GUI program (no console window); it attaches to the parent's console for text.
+PLAYER_LIBS := -Wl,-subsystem:windows
+# Import libraries made from src/windows/lib/*.def: no Windows SDK needed.
+IMPLIBS       := $(patsubst src/windows/lib/%.def,$(BUILD)/lib/%.lib,$(wildcard src/windows/lib/*.def))
+HEADLESS_LIBS := $(BUILD)/lib/kernel32.lib
+LIBC_SRC    := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdlib.c src/libc/libgcc.c \
+               $(wildcard src/libc/musl/*.c) $(wildcard src/libc/win32/*.c)
+LIBGCC      :=
+PLATFORM_FILES := src/windows/files.c
+PLATFORM_INC   := -Isrc/windows
+else ifeq ($(UNAME),Darwin)
 # --- macOS: system libc (libSystem) and system frameworks --------------------
 ARCH_FLAGS  ?= -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
 BUILD       ?= build/macos
@@ -70,6 +118,8 @@ LIBC_SRC    := src/libc/string.c src/libc/printf.c src/libc/math.c src/libc/stdl
                src/libc/linux/setjmp.c
 # The compiler's own helper library (libgcc / compiler-rt builtins), when installed.
 LIBGCC      := $(wildcard $(shell $(CC) $(TARGET_FLAGS) -print-libgcc-file-name))
+PLATFORM_FILES := src/linux/files.c
+PLATFORM_INC   := -Isrc/linux
 endif
 
 CORE_CFLAGS   := $(BASE_CFLAGS) -Isrc/core -Isrc/wasm3 -Isrc/common -w
@@ -97,6 +147,9 @@ $(LIBC_OBJ): $(BUILD)/obj/%.o: %.c
 $(BUILD)/obj/%.o: %.m
 	@mkdir -p $(dir $@)
 	$(CC) $(COMMON_CFLAGS) -fobjc-arc -MMD -c $< -o $@
+$(BUILD)/lib/%.lib: src/windows/lib/%.def
+	@mkdir -p $(dir $@)
+	$(DLLTOOL) -m $(if $(filter aarch64,$(ARCH)),arm64,i386:x86-64) -d $< -l $@
 
 # --- UEFI (x86-64): clang + lld-link, own headers and runtime -----------------
 UEFI_CC     ?= clang
@@ -137,15 +190,18 @@ $(call uobj,$(UEFI_APP_SRC) $(UEFI_LAUNCHER_SRC) $(UEFI_RT_SRC) $(UEFI_CORE_SRC)
 .PHONY: all player headless uefi test test-uefi stick spec-test install clean
 uefi: $(UEFI_BUILD)/W4.efi $(UEFI_BUILD)/Launcher.efi
 all: player headless
-headless: $(BUILD)/w4native-headless
+headless: $(BUILD)/w4native-headless$(EXE)
 
-$(BUILD)/w4native-headless: $(HEADLESS_OBJ) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
+$(BUILD)/w4native-headless$(EXE): $(HEADLESS_OBJ) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ) $(HEADLESS_LIBS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
 
-$(BUILD)/w4native: $(PLAYER_OBJ) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
+$(BUILD)/w4native$(EXE): $(PLAYER_OBJ) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ) $(IMPLIBS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC) $(PLAYER_LIBS)
 
-ifeq ($(UNAME),Darwin)
+ifdef WINDOWS
+player: $(BUILD)/w4native$(EXE)
+	@rm -rf $(BUILD)/palettes && cp -r palettes $(BUILD)/palettes   # runs in place with palettes
+else ifeq ($(UNAME),Darwin)
 APP := $(BUILD)/w4native.app
 player: $(APP)
 $(APP): $(BUILD)/w4native src/macos/Info.plist
@@ -167,18 +223,18 @@ install: $(BUILD)/w4native
 	install -m644 LICENSE THIRD_PARTY_NOTICES.md README.md $(DESTDIR)$(PREFIX)/share/doc/w4native/
 endif
 
-# The menus and cart browser, driven without a window (Linux; tests/menu)
+# The menus and cart browser, driven without a window (Linux, Windows; tests/menu)
 ifneq ($(UNAME),Darwin)
-MENU_TEST     := $(BUILD)/menu-test
+MENU_TEST     := $(BUILD)/menu-test$(EXE)
 MENU_TEST_OBJ := $(BUILD)/obj/tests/menu/menu-test.o
 $(MENU_TEST_OBJ): $(BUILD)/obj/%.o: %.c Makefile
 	@mkdir -p $(dir $@)
-	$(CC) $(COMMON_CFLAGS) -Isrc/linux -MMD -c $< -o $@
-$(MENU_TEST): $(MENU_TEST_OBJ) $(call obj,$(PLAYER_COMMON_SRC) src/linux/files.c) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ)
+	$(CC) $(COMMON_CFLAGS) $(PLATFORM_INC) -MMD -c $< -o $@
+$(MENU_TEST): $(MENU_TEST_OBJ) $(call obj,$(PLAYER_COMMON_SRC) $(PLATFORM_FILES)) $(COMMON_OBJ) $(CORE_OBJ) $(LIBC_OBJ) $(IMPLIBS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
 endif
 
-test: $(BUILD)/w4native-headless $(MENU_TEST)
+test: $(BUILD)/w4native-headless$(EXE) $(MENU_TEST)
 	tests/run.sh $<
 ifneq ($(MENU_TEST),)
 	rm -rf $(BUILD)/menu-test-out && $(MENU_TEST) . $(BUILD)/menu-test-out
@@ -190,9 +246,9 @@ SPEC_OBJ := $(BUILD)/obj/tests/spec/runner.o
 $(SPEC_OBJ): $(BUILD)/obj/%.o: %.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(BASE_CFLAGS) -Isrc/wasm3 -Wall -Wno-unused-parameter -MMD -c $< -o $@
-$(BUILD)/spec-runner: $(SPEC_OBJ) $(call obj,$(wildcard src/wasm3/*.c)) $(LIBC_OBJ)
+$(BUILD)/spec-runner$(EXE): $(SPEC_OBJ) $(call obj,$(wildcard src/wasm3/*.c)) $(LIBC_OBJ) $(HEADLESS_LIBS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LIBGCC)
-spec-test: $(BUILD)/spec-runner
+spec-test: $(BUILD)/spec-runner$(EXE)
 	scripts/spec-tests.sh $< $(SPEC)
 
 test-uefi: $(UEFI_BUILD)/W4.efi

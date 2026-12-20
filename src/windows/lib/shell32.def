@@ -1,0 +1,7 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from shell32.dll (an import library is made with llvm-dlltool).
+LIBRARY shell32.dll
+EXPORTS
+DragAcceptFiles
+DragFinish
+DragQueryFileW

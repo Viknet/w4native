@@ -1,0 +1,36 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from user32.dll (an import library is made with llvm-dlltool).
+LIBRARY user32.dll
+EXPORTS
+AdjustWindowRectEx
+BeginPaint
+CreateWindowExW
+DefWindowProcW
+DestroyWindow
+DispatchMessageW
+EndPaint
+GetClientRect
+GetDC
+GetKeyState
+GetMonitorInfoW
+GetWindowLongPtrW
+GetWindowPlacement
+KillTimer
+LoadCursorW
+LoadIconW
+MessageBoxW
+MonitorFromWindow
+MsgWaitForMultipleObjectsEx
+PeekMessageW
+RegisterClassExW
+ReleaseCapture
+ReleaseDC
+SetCapture
+SetForegroundWindow
+SetProcessDPIAware
+SetTimer
+SetWindowLongPtrW
+SetWindowPlacement
+SetWindowPos
+SetWindowTextW
+ShowWindow

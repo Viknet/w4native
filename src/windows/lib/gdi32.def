@@ -1,0 +1,8 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from gdi32.dll (an import library is made with llvm-dlltool).
+LIBRARY gdi32.dll
+EXPORTS
+GdiFlush
+PatBlt
+SetStretchBltMode
+StretchDIBits

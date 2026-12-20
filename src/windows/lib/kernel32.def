@@ -1,0 +1,43 @@
+; SPDX-License-Identifier: ISC
+; Functions w4native imports from kernel32.dll (an import library is made with llvm-dlltool).
+LIBRARY kernel32.dll
+EXPORTS
+AttachConsole
+CloseHandle
+CreateDirectoryW
+CreateEventW
+CreateFileW
+CreateWaitableTimerExW
+DeleteFileW
+ExitProcess
+FindClose
+FindFirstFileW
+FindNextFileW
+GetCommandLineW
+GetConsoleMode
+GetCurrentDirectoryW
+GetEnvironmentVariableW
+GetFileAttributesW
+GetLastError
+GetLogicalDrives
+GetModuleFileNameW
+GetModuleHandleW
+GetProcAddress
+GetStdHandle
+GetSystemTimeAsFileTime
+LoadLibraryW
+MoveFileExW
+MultiByteToWideChar
+QueryPerformanceCounter
+QueryPerformanceFrequency
+ReadFile
+RemoveDirectoryW
+SetFilePointerEx
+SetWaitableTimer
+Sleep
+VirtualAlloc
+VirtualFree
+WaitForSingleObject
+WideCharToMultiByte
+WriteConsoleW
+WriteFile

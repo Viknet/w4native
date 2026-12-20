@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: ISC
-# CI builds of w4native (Linux, macOS) and W4.efi (UEFI), with the golden-hash
+# CI builds of w4native (Linux, macOS, Windows) and W4.efi (UEFI), with the golden-hash
 # tests. A pushed tag vX.Y.Z also creates a draft GitHub release with the
 # packages (see docs/RELEASING.md).
 name: build
@@ -111,6 +111,99 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  windows:
+    name: Windows x86_64 + arm64
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # clang, lld and llvm-dlltool (LLVM is on the image) and GNU make: the
+      # binaries use the repository's own libc and declare the Win32 API
+      # themselves, so no Windows SDK or C runtime is involved.
+      - name: Install make
+        run: choco install make --no-progress -y
+
+      - name: Build
+        run: |
+          export PATH="$PATH:/c/Program Files/LLVM/bin"
+          clang --version
+          for arch in x86_64 aarch64; do
+            make -j"$NUMBER_OF_PROCESSORS" TARGET=$arch-windows BUILD=build/$arch player headless build/$arch/menu-test.exe
+          done
+
+      - name: Check the imports
+        run: |
+          export PATH="$PATH:/c/Program Files/LLVM/bin"
+          for b in build/*/w4native.exe build/*/w4native-headless.exe; do
+            llvm-readobj --file-headers "$b" | grep -E 'Machine:|Subsystem:'
+            dlls=$(llvm-readobj --coff-imports "$b" | sed -n 's/^ *Name: //p' | tr 'A-Z' 'a-z' | sort -u | tr '\n' ' ')
+            echo "$b: $dlls"
+            # Only system DLLs: no C runtime (ucrtbase, vcruntime, msvcrt, api-ms-win-crt-*).
+            for d in $dlls; do
+              case $d in
+                kernel32.dll|user32.dll|gdi32.dll|shell32.dll|ole32.dll|dwmapi.dll|comdlg32.dll) ;;
+                *) echo "::error::$b imports $d"; exit 1 ;;
+              esac
+            done
+          done
+
+      - name: Test (golden hashes, menus)
+        run: make TARGET=x86_64-windows BUILD=build/x86_64 test
+
+      - name: Package
+        run: |
+          V=$(sed -n 's/^VERSION *:= *//p' Makefile)
+          mkdir -p dist
+          for arch in x86_64 arm64; do
+            a=$([ $arch = arm64 ] && echo aarch64 || echo $arch)
+            D=w4native-$V-windows-$arch
+            mkdir -p "$D/palettes"
+            cp build/$a/w4native.exe "$D/"
+            cp palettes/*.hex palettes/CREDITS.md "$D/palettes/"
+            cp README.md LICENSE THIRD_PARTY_NOTICES.md "$D/"
+            7z a -tzip -mx=9 "dist/$D.zip" "$D" >/dev/null
+          done
+          # The arm64 test runs on an arm64 runner (below).
+          mkdir -p arm64-test
+          cp build/aarch64/w4native-headless.exe build/aarch64/menu-test.exe arm64-test/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-arm64-test
+          path: arm64-test/*
+          if-no-files-found: error
+
+  windows-arm64-test:
+    name: Windows arm64 test
+    needs: windows
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-arm64-test
+          path: build/aarch64
+
+      - name: Test (golden hashes, menus)
+        run: |
+          tests/run.sh build/aarch64/w4native-headless.exe
+          build/aarch64/menu-test.exe . build/aarch64/menu-test-out
+
   uefi:
     name: UEFI x86-64
     runs-on: ubuntu-24.04
@@ -159,7 +252,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos, uefi]
+    needs: [linux, macos, windows, windows-arm64-test, uefi]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -176,6 +269,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: '{linux-*,macos-*,uefi-*,windows}'
           merge-multiple: true
 
       - name: Checksums
@@ -191,6 +285,7 @@ jobs:
           | File | |
           |---|---|
           | \`w4native-$VERSION-linux-x86_64.tar.gz\`, \`-linux-arm64.tar.gz\` | Linux desktop player: one static binary for any distribution (Wayland or X11; PipeWire, PulseAudio or ALSA). Unpack and run \`./w4native cart.wasm\`. |
+          | \`w4native-$VERSION-windows-x86_64.zip\`, \`-windows-arm64.zip\` | Windows 10/11 player: one small \`w4native.exe\`, no installer and no runtime to install. Unzip and run it, or drop a cart on it. Not signed: SmartScreen may ask the first time (More info > Run anyway). |
           | \`w4native-$VERSION-macos-universal.zip\` | macOS 11+ app (Apple silicon and Intel). Not notarized: the first time, right-click the app and choose Open. |
           | \`w4native-$VERSION-uefi-x86_64.zip\` | Bootable USB stick contents: unzip to the root of a FAT32 stick, turn Secure Boot off, boot it. See \`w4native/UEFI.md\` inside. |
           | \`W4.efi\` | The UEFI player alone, for your own boot setup. |
