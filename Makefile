@@ -24,7 +24,7 @@
 .DEFAULT_GOAL := all
 CC      ?= cc
 OPT     ?= -O2
-VERSION := 0.6.0
+VERSION := 0.7.0
 UNAME   := $(shell uname -s)
 
 # Windows: a TARGET such as aarch64-windows, or no TARGET in a Git Bash / MSYS2 shell.
